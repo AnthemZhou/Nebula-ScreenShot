@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.10 — 2026-12-03
+
+- Highlight the full active selection edge in the selected annotation color. Keep the glow visible while resizing and fade naturally along the rounded ends without tinting adjacent straight edges or exported images.
+- Use a NanoVG-derived rounded-box distance field with Gaussian falloff and smooth directional weighting. Cache small mask tiles, align their joins to display pixels, and avoid redraws while the pointer moves along the same edge.
+- Add pixel checks for all four edges, six colors, light/dark content, tiny and fractional selections, 1x/2x displays, seamless joins and clean exports. Retain NanoVG's source attribution and license in the app bundle.
+
 ## 1.1.9 — 2026-11-29
 
 - Add a read-only `--login-item-status` diagnostic using Service Management directly, without invoking privileged system diagnostic tools, starting capture or changing login settings.

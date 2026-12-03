@@ -948,13 +948,71 @@ enum HarnessError: Error, CustomStringConvertible {
         let base = sampleColor(idle, sample)
         let borderBase = sampleColor(idle, borderSample)
         let fadedBase = sampleColor(idle, fadedSample)
-        for edge in [CGPoint(x: crop.midX, y: crop.minY - 3), CGPoint(x: crop.midX, y: crop.maxY + 3),
-                     CGPoint(x: crop.minX - 3, y: crop.midY), CGPoint(x: crop.maxX + 3, y: crop.midY)] {
-            try hover(edge)
-            try check(bytes(try renderedCanvasBitmap()) == bytes(idle), "Straight edges must have no colored hover feedback")
-        }
         for ink in Ink.allCases {
             toolbar.onInk?(ink)
+            for (edge, inward) in [
+                (CGPoint(x: crop.midX, y: crop.minY - 3), CGVector(dx: 0, dy: 1)),
+                (CGPoint(x: crop.midX, y: crop.maxY + 3), CGVector(dx: 0, dy: -1)),
+                (CGPoint(x: crop.minX - 3, y: crop.midY), CGVector(dx: 1, dy: 0)),
+                (CGPoint(x: crop.maxX + 3, y: crop.midY), CGVector(dx: -1, dy: 0))
+            ] {
+                try hover(edge)
+                let edgeBitmap = try renderedCanvasBitmap()
+                let inner = CGPoint(x: edge.x + inward.dx * 8, y: edge.y + inward.dy * 8)
+                let deep = CGPoint(x: edge.x + inward.dx * 33, y: edge.y + inward.dy * 33)
+                let base = sampleColor(idle, inner), active = sampleColor(edgeBitmap, inner)
+                let color = components(try referenceColor(ink))
+                let channel = (0..<3).max { abs(color[$0] - base[$0]) < abs(color[$1] - base[$1]) }!
+                let opacity = (active[channel] - base[channel]) / (color[channel] - base[channel])
+                try check(opacity > 0.2 && opacity < 0.85, "Every straight edge must show a translucent selected-color gradient: \(ink)")
+                for fraction: CGFloat in [0.12, 0.32, 0.68, 0.88] {
+                    let along = inward.dx == 0
+                        ? CGPoint(x: crop.minX + crop.width * fraction, y: inner.y)
+                        : CGPoint(x: inner.x, y: crop.minY + crop.height * fraction)
+                    let alongBase = sampleColor(idle, along)[channel]
+                    let alongOpacity = (sampleColor(edgeBitmap, along)[channel] - alongBase) / (color[channel] - alongBase)
+                    try check(abs(alongOpacity - opacity) < 0.04,
+                              "The full hovered edge must glow equally, including far from the pointer: \(ink)")
+                }
+                let opposite = CGPoint(x: crop.minX + crop.maxX - inner.x,
+                                       y: crop.minY + crop.maxY - inner.y)
+                try check(zip(sampleColor(edgeBitmap, opposite), sampleColor(idle, opposite)).allSatisfy { abs($0 - $1) < 0.01 },
+                          "Highlighting one edge must leave the opposite edge neutral")
+                let length = inward.dx == 0 ? crop.width : crop.height
+                func edgePoint(along: CGFloat, depth: CGFloat) -> CGPoint {
+                    inward.dx == 0
+                        ? CGPoint(x: crop.minX + along, y: edge.y + inward.dy * (depth + 3))
+                        : CGPoint(x: edge.x + inward.dx * (depth + 3), y: crop.minY + along)
+                }
+                for along in [CGFloat(2), 5, length - 5, length - 2] {
+                    for depth: CGFloat in [14, 25, 50] {
+                        let adjacent = edgePoint(along: along, depth: depth)
+                        try check(zip(sampleColor(edgeBitmap, adjacent), sampleColor(idle, adjacent)).allSatisfy { abs($0 - $1) < 0.01 },
+                                  "Straight-edge glow must not turn onto either adjacent side: \(ink), edge \(inward), along \(along), depth \(depth), active \(sampleColor(edgeBitmap, adjacent)), idle \(sampleColor(idle, adjacent))")
+                    }
+                }
+                for fromEnd in [false, true] {
+                    let radius = SelectionGeometry.cornerRadius(in: crop)
+                    // Sample just inside the actual arc: selected-side tangent,
+                    // middle of the turn, then the neighboring-side tangent.
+                    let fading = [CGFloat(0), .pi / 4, .pi / 2].map { angle -> CGFloat in
+                        let along = radius - (radius - 2) * sin(angle)
+                        let depth = radius - (radius - 2) * cos(angle)
+                        let point = edgePoint(along: fromEnd ? length - along : along, depth: depth)
+                        let base = sampleColor(idle, point)[channel]
+                        return abs(sampleColor(edgeBitmap, point)[channel] - base)
+                    }
+                    try check(fading[0] > abs(active[channel] - base[channel]) * 0.75,
+                              "The full edge glow must reach the start of each corner without an early gap")
+                    try check(fading[1] > fading[0] * 0.2 && fading[1] < fading[0] * 0.8 && fading[2] < fading[1] * 0.2,
+                              "The glow must remain visible in the turn and fade toward the adjacent side")
+                }
+                try check(abs(sampleColor(edgeBitmap, deep)[channel] - sampleColor(idle, deep)[channel]) < abs(active[channel] - base[channel]) * 0.2,
+                          "Edge glow must fade inward instead of filling the crop")
+                try check(zip(sampleColor(edgeBitmap, edge), sampleColor(idle, edge)).allSatisfy { abs($0 - $1) < 0.01 },
+                          "Edge glow must not tint the shaded exterior")
+                try check(bytes(try copy()) == cleanExport, "Edge glow must never appear in the exported image")
+            }
             try hover(corner)
             let bitmap = try renderedCanvasBitmap()
             let active = sampleColor(bitmap, sample)
@@ -996,6 +1054,38 @@ enum HarnessError: Error, CustomStringConvertible {
             let active = components(try renderedCanvasColor(at: insidePoint))
             try check(active[2] > active[0] + 0.04, "All four corners must show the default blue inner glow")
         }
+        let edgeStart = CGPoint(x: crop.midX, y: crop.minY - 3)
+        let edgeEnd = CGPoint(x: edgeStart.x + 95, y: edgeStart.y)
+        try hover(edgeStart)
+        let beforeMoving = try renderedCanvasBitmap()
+        canvas.subviews.forEach { $0.needsDisplay = false }
+        canvas.needsDisplay = false
+        // Native glass can remain dirty in an offscreen window; compare against
+        // that baseline instead of requiring every unrelated subview to be clean.
+        let invalidationBefore = canvas.subviews.map(\.needsDisplay)
+        try hover(edgeEnd)
+        try check(canvas.subviews.map(\.needsDisplay) == invalidationBefore,
+                  "Movement along the same edge must not invalidate additional views")
+        let followed = try renderedCanvasBitmap()
+        let oldPoint = CGPoint(x: edgeStart.x, y: crop.minY + 5)
+        let newPoint = CGPoint(x: edgeEnd.x, y: crop.minY + 5)
+        try check(bytes(followed) == bytes(beforeMoving), "Moving along the same edge must keep the highlight visually stationary")
+        try check(zip(sampleColor(followed, oldPoint), sampleColor(followed, newPoint)).allSatisfy { abs($0 - $1) < 0.01 },
+                  "The hovered edge must remain evenly lit at both mouse positions")
+        let followColor = sampleColor(followed, newPoint)
+        try check(followColor[2] > followColor[0] + 0.04, "The entire active edge has the default blue glow")
+        try followed.representation(using: .png, properties: [:])!.write(to: outputURL.deletingPathExtension().appendingPathExtension("edge.png"))
+        try hover(CGPoint(x: crop.midX, y: crop.maxY + 3))
+        try renderedCanvasBitmap().representation(using: .png, properties: [:])!.write(to: outputURL.deletingPathExtension().appendingPathExtension("edge-bottom.png"))
+        try hover(edgeEnd)
+        canvas.mouseDown(with: try mouse(.leftMouseDown, edgeEnd))
+        canvas.mouseDragged(with: try mouse(.leftMouseDragged, CGPoint(x: edgeEnd.x, y: edgeEnd.y + 20)))
+        let dragging = try renderedCanvasColor(at: CGPoint(x: edgeEnd.x, y: crop.minY + 25)).usingColorSpace(.sRGB)!
+        try check(dragging.blueComponent > dragging.redComponent + 0.04, "The active edge keeps its gradient while resizing")
+        canvas.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: edgeEnd.x, y: edgeEnd.y + 20)))
+        // Return to the original geometry for the shared corner preview.
+        try drag(from: CGPoint(x: crop.midX, y: crop.minY + 17), to: CGPoint(x: crop.midX, y: crop.minY - 3))
+        try check(canvas.selection == crop, "Edge resizing stays reversible without changing hit regions")
         try hover(corner)
         toolbar.useStaticPreviewMaterial()
         canvas.layoutSubtreeIfNeeded()
@@ -1004,7 +1094,63 @@ enum HarnessError: Error, CustomStringConvertible {
             try bitmap.representation(using: .png, properties: [:])!.write(to: outputURL)
         }
         canvas.resetSelection()
-        print("PASS: four border-following corner gradients in six colors; no disk, outer spill or exported glow")
+        print("PASS: four corners and four full-length edges in six colors; arc-aligned end fades, neutral adjacent sides, stationary hover, live resize and clean exports")
+    }
+
+    func runEdgeGlowRasterChecks() throws {
+        let renderer = SelectionEdgeGlow()
+        func bitmap(size: CGSize, scale: CGFloat) -> (NSBitmapImageRep, CGContext) {
+            let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(ceil(size.width * scale)),
+                pixelsHigh: Int(ceil(size.height * scale)), bitsPerSample: 8, samplesPerPixel: 4,
+                hasAlpha: true, isPlanar: false, colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            let context = NSGraphicsContext(bitmapImageRep: image)!.cgContext
+            context.translateBy(x: 0, y: CGFloat(image.pixelsHigh)); context.scaleBy(x: scale, y: -scale)
+            return (image, context)
+        }
+        for scale: CGFloat in [1, 2] {
+            for size in [CGSize(width: 8, height: 8), CGSize(width: 16, height: 40),
+                         CGSize(width: 85.5, height: 36.5), CGSize(width: 420.5, height: 280.5)] {
+                let rect = CGRect(origin: CGPoint(x: 8.25, y: 8.25), size: size)
+                let area = CGSize(width: size.width + 18, height: size.height + 18)
+                for handle in [SelectionHandle.top, .bottom, .left, .right] {
+                    let (image, context) = bitmap(size: area, scale: scale)
+                    renderer.draw(in: rect, handle: handle, color: .white, scale: scale, context: context)
+                    func alpha(_ x: CGFloat, _ y: CGFloat) -> CGFloat {
+                        image.colorAt(x: Int(x * scale), y: Int(y * scale))!.alphaComponent
+                    }
+                    let point: CGPoint
+                    switch handle {
+                    case .top: point = CGPoint(x: rect.midX, y: rect.minY + 1)
+                    case .bottom: point = CGPoint(x: rect.midX, y: rect.maxY - 1)
+                    case .left: point = CGPoint(x: rect.minX + 1, y: rect.midY)
+                    default: point = CGPoint(x: rect.maxX - 1, y: rect.midY)
+                    }
+                    try check(alpha(point.x, point.y) > 0.1, "Missing glow on \(handle), size \(size), scale \(scale)")
+                    try check(alpha(rect.minX - 2, rect.midY) == 0 && alpha(rect.maxX + 2, rect.midY) == 0 &&
+                              alpha(rect.midX, rect.minY - 2) == 0 && alpha(rect.midX, rect.maxY + 2) == 0,
+                              "Mask leaked outside the crop")
+                    if size.width > 400 {
+                        let length = handle == .top || handle == .bottom ? rect.width : rect.height
+                        func along(_ distance: CGFloat) -> CGFloat {
+                            switch handle {
+                            case .top: return alpha(rect.minX + distance, rect.minY + 5)
+                            case .bottom: return alpha(rect.minX + distance, rect.maxY - 5)
+                            case .left: return alpha(rect.minX + 5, rect.minY + distance)
+                            default: return alpha(rect.maxX - 5, rect.minY + distance)
+                            }
+                        }
+                        let reference = along(length / 2)
+                        for distance in stride(from: CGFloat(38), through: 47, by: 0.5) {
+                            try check(abs(along(distance) - reference) < 0.025,
+                                      "Visible cap/middle seam: \(handle), scale=\(scale)")
+                            try check(abs(along(length - distance) - reference) < 0.025,
+                                      "Visible mirrored cap/middle seam: \(handle), scale=\(scale)")
+                        }
+                    }
+                }
+            }
+        }
+        print("PASS: distance-field mask on tiny/fractional crops at 1x/2x, four sides, clipping and seamless cap joins")
     }
 
     func runAnnotationHoverChecks() throws {
@@ -1754,6 +1900,7 @@ MainActor.assumeIsolated {
         try brightGlow.runSelectionGlowChecks(outputURL: URL(fileURLWithPath: CommandLine.arguments[1])
             .deletingPathExtension().appendingPathExtension("resize-bright.png"))
         if !CommandLine.arguments.contains("--english") {
+            try glow.runEdgeGlowRasterChecks()
             let annotationHover = try CanvasHarness()
             try annotationHover.runAnnotationHoverChecks()
             let exportState = try CanvasHarness()

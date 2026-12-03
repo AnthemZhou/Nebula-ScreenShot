@@ -64,3 +64,32 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## NanoVG rounded-box distance
+
+`SelectionEdgeGlow.swift` contains an altered Swift adaptation of the
+`sdroundrect` formula from NanoVG's `src/nanovg_gl.h`:
+https://github.com/memononen/nanovg/blob/ce3bf745eb2d2dbc14a50bf2446783f691ac4353/src/nanovg_gl.h
+
+The smooth normal weighting, Gaussian opacity, cached mask tiles, AppKit drawing
+and selected-edge behavior are Nebula's own implementation. NanoVG itself is not
+linked or bundled. Original zlib notice:
+
+```
+Copyright (c) 2009-2013 Mikko Mononen memon@inside.org
+
+This software is provided 'as-is', without any express or implied
+warranty.  In no event will the authors be held liable for any damages
+arising from the use of this software.
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.
+
+```

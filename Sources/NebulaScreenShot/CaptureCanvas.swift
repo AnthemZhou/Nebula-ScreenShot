@@ -167,13 +167,14 @@ import QuartzCore
     private var exportBusy = false
     let textSelection: CaptureTextSelection
     private static let dragThreshold: CGFloat = 4
-    private static let cornerGlows: [Ink: NSGradient] = Dictionary(uniqueKeysWithValues: Ink.allCases.map { ink in
+    private static let selectionGlows: [Ink: NSGradient] = Dictionary(uniqueKeysWithValues: Ink.allCases.map { ink in
         (ink, NSGradient(colorsAndLocations: (ink.color.withAlphaComponent(0.62), 0),
                                             (ink.color.withAlphaComponent(0.48), 0.22),
                                             (ink.color.withAlphaComponent(0.20), 0.50),
                                             (ink.color.withAlphaComponent(0.045), 0.75),
                                             (ink.color.withAlphaComponent(0), 1))!)
     })
+    private let selectionEdgeGlow = SelectionEdgeGlow()
 
     private enum Interaction {
         case select(start: CGPoint, previous: CGRect?, dragged: Bool)
@@ -411,18 +412,12 @@ import QuartzCore
 
     private var highlightedSelectionHandle: SelectionHandle? {
         guard pathTransform == nil, !exportBusy, let selection, selection.width >= 8, selection.height >= 8 else { return nil }
-        let handle: SelectionHandle?
         if case .resize(_, let activeHandle, _, _) = interaction {
-            handle = activeHandle
-        } else {
-            guard interaction == nil, !suppressSelectionHover, let pointer else { return nil }
-            if pointerIsOnToolbar(pointer) { return nil }
-            handle = cropResizeHandle(at: pointer)
+            return activeHandle
         }
-        switch handle {
-        case .topLeft, .topRight, .bottomLeft, .bottomRight: return handle
-        default: return nil
-        }
+        guard interaction == nil, !suppressSelectionHover, let pointer,
+              !pointerIsOnToolbar(pointer) else { return nil }
+        return cropResizeHandle(at: pointer)
     }
 
     private func cropResizeHandle(at point: CGPoint) -> SelectionHandle? {
@@ -448,22 +443,26 @@ import QuartzCore
     private func drawSelectionHighlight(in rect: CGRect) {
         guard let handle = highlightedSelectionHandle,
               let context = NSGraphicsContext.current?.cgContext else { return }
-        let left = handle == .topLeft || handle == .bottomLeft
-        let top = handle == .topLeft || handle == .topRight
-        let center = CGPoint(x: left ? rect.minX : rect.maxX, y: top ? rect.minY : rect.maxY)
+        switch handle {
+        case .top, .bottom, .left, .right:
+            selectionEdgeGlow.draw(in: rect, handle: handle, color: ink.color,
+                                   scale: window?.backingScaleFactor ?? pixelScale, context: context)
+            return
+        default: break
+        }
         let reach = min(82, min(rect.width, rect.height) * 0.65)
         let depth = min(8, min(rect.width, rect.height) / 6)
-        let region = CGRect(x: left ? rect.minX : rect.maxX - reach,
-                            y: top ? rect.minY : rect.maxY - reach, width: reach, height: reach)
+        let cornerRadius = SelectionGeometry.cornerRadius(in: rect)
+        let center = CGPoint(x: handle == .topLeft || handle == .bottomLeft ? rect.minX : rect.maxX,
+                             y: handle == .topLeft || handle == .topRight ? rect.minY : rect.maxY)
+        let region = CGRect(x: center.x - reach, y: center.y - reach,
+                            width: reach * 2, height: reach * 2).intersection(rect)
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
-        // Confine the temporary blend surface to this small corner. First make
-        // a narrow, soft rim on the actual rounded outline, then tint/fade it
-        // along the edges. The center stays clear instead of filling a disk.
+        // Preserve the existing local corner glow independently of edge hover.
         context.clip(to: region)
         selectionMask(in: rect).addClip()
         context.beginTransparencyLayer(auxiliaryInfo: nil)
-        let cornerRadius = SelectionGeometry.cornerRadius(in: rect)
         var previousOpacity: CGFloat = 0
         let steps = 32
         for step in stride(from: steps, through: 1, by: -1) {
@@ -483,8 +482,8 @@ import QuartzCore
             previousOpacity = opacity
         }
         context.setBlendMode(.sourceIn)
-        Self.cornerGlows[ink]?.draw(fromCenter: center, radius: 0, toCenter: center, radius: reach,
-                                   options: [.drawsAfterEndingLocation])
+        Self.selectionGlows[ink]?.draw(fromCenter: center, radius: 0, toCenter: center, radius: reach,
+                                      options: [.drawsAfterEndingLocation])
         context.endTransparencyLayer()
     }
 
@@ -562,7 +561,7 @@ import QuartzCore
         guard interaction == nil else { return }
         let previousControl = hoveredBezierHandle
         let previousHover = hoverID
-        let previousSelectionHandle = highlightedSelectionHandle
+        let previousHighlight = highlightedSelectionHandle
         let previousPointer = pointer
         var point = point(for: event)
         let latestMouse = NSEvent.mouseLocation
@@ -580,12 +579,13 @@ import QuartzCore
         if bezierDraft != nil {
             hoverID = nil
             updatePenPreview(); updatePointerCursor(at: point)
+            if previousHighlight != highlightedSelectionHandle { markings.needsDisplay = true }
             return
         }
         if textSelection.isEnabled || !canEditMarks {
             hoverID = nil
             updatePointerCursor(at: point)
-            if previousHover != nil || previousSelectionHandle != highlightedSelectionHandle { markings.needsDisplay = true }
+            if previousHover != nil || previousHighlight != highlightedSelectionHandle { markings.needsDisplay = true }
             return
         }
         if let selection, let pin = item(id: newlyPlacedPinID),
@@ -607,8 +607,11 @@ import QuartzCore
         }
         updatePointerCursor(at: point)
         if previousControl != hoveredBezierHandle { markings.needsDisplay = true }
-        if previousHover != hoverID || previousSelectionHandle != highlightedSelectionHandle {
-            needsDisplay = true
+        if previousHover != hoverID { needsDisplay = true }
+        else if previousHighlight != highlightedSelectionHandle {
+            // Only switching borders repaints the glow. Moving along the same
+            // edge needs no redraw of the screenshot, annotation plane or glass.
+            markings.needsDisplay = true
         }
     }
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }

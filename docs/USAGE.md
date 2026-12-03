@@ -4,13 +4,13 @@
 
 ## 安装
 
-1. 从[发行页](https://github.com/AnthemZhou/Nebula-ScreenShot/releases/latest)下载 **`Nebula-ScreenShot-1.1.9-universal.zip`**。同一个安装包适用于 Apple Silicon 和 Intel，无需选择架构；GitHub 的 `Source code` 是源码，不是应用安装包。
+1. 从[发行页](https://github.com/AnthemZhou/Nebula-ScreenShot/releases/latest)下载 **`Nebula-ScreenShot-1.1.10-universal.zip`**。同一个安装包适用于 Apple Silicon 和 Intel，无需选择架构；GitHub 的 `Source code` 是源码，不是应用安装包。
 2. 双击 ZIP 解压，将 **Nebula ScreenShot.app** 拖入「应用程序」文件夹，再从那里打开。也可以安装到用户自己的 `~/Applications`，后续更新请沿用同一位置。
 3. 在屏幕顶部菜单栏找到 Nebula 的取景框图标。应用常驻菜单栏；关闭「关于」窗口不会退出应用。
 
 **首次打开被 macOS 阻止？** 当前下载包尚未经过 Apple Developer ID 签名与公证。确认文件来自本仓库的 Release 后，先尝试打开一次，再到 **系统设置 → 隐私与安全性 → 仍要打开**，按系统提示确认。详见 [Apple 的打开说明](https://support.apple.com/zh-cn/102445)。
 
-需要核对下载文件时，可使用发行页附带的 [SHA-256 校验文件](https://github.com/AnthemZhou/Nebula-ScreenShot/releases/download/v1.1.9/Nebula-ScreenShot-1.1.9-universal.zip.sha256)。
+需要核对下载文件时，可使用发行页附带的 [SHA-256 校验文件](https://github.com/AnthemZhou/Nebula-ScreenShot/releases/download/v1.1.10/Nebula-ScreenShot-1.1.10-universal.zip.sha256)。
 
 ## 登录时启动
 
@@ -71,7 +71,7 @@ Nebula 只捕获屏幕画面，不录制音频。想先熟悉标注，可选择�
 
 ### 画笔模式
 
-v1.1.9 提供两种可切换的画笔模式：
+v1.1.10 提供两种可切换的画笔模式：
 
 - **平滑手绘 · 拖拽圆（初始默认）**：选择画笔（P）后按住左键拖动小圆，牵引笔尖过滤手部抖动。松手保留平滑后的笔迹，不会突然延伸到鼠标位置。图标显示曲线与牵引圆。
 - **钢笔 · 贝塞尔曲线**：再次点击或长按画笔按钮，或在滑杆菜单 → **画笔模式** 中切换；图标变为钢笔尖。使用小钢笔光标单击落点，按住左键拖动新点拉出方向手柄；准备下一点时显示淡虚线预览。靠近已有节点或手柄时高亮并变为空心箭头，按住左键可调整。绘制中点击起点可闭合（松开鼠标后生效），拖动起点只调整位置；可闭合时光标带小圆，并预览闭合段。
@@ -167,7 +167,7 @@ v1.1.9 提供两种可切换的画笔模式：
 
 ## English
 
-Requires macOS 14 or later. [Download v1.1.9](https://github.com/AnthemZhou/Nebula-ScreenShot/releases/download/v1.1.9/Nebula-ScreenShot-1.1.9-universal.zip), unzip, move **Nebula ScreenShot.app** to Applications, and open it. The Universal app supports Apple Silicon and Intel. This release is ad-hoc signed and not notarized; if macOS blocks it, follow [Apple’s opening instructions](https://support.apple.com/102445) after verifying its source.
+Requires macOS 14 or later. [Download v1.1.10](https://github.com/AnthemZhou/Nebula-ScreenShot/releases/download/v1.1.10/Nebula-ScreenShot-1.1.10-universal.zip), unzip, move **Nebula ScreenShot.app** to Applications, and open it. The Universal app supports Apple Silicon and Intel. This release is ad-hoc signed and not notarized; if macOS blocks it, follow [Apple’s opening instructions](https://support.apple.com/102445) after verifying its source.
 
 **Launch at Login** is enabled by default. Login starts the menu-bar app and restores the shortcut without opening its main window or requesting screen recording. Turn it off in **Settings → Launch at Login**; restarts and upgrades respect this choice, as well as changes in macOS System Settings.
 

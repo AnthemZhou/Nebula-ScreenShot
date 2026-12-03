@@ -34,7 +34,7 @@
 | 圆角虚线框 / 箭头 | 默认模式下左键拖框、右键拖箭头 |
 | 圆圈、直线等形状 | 从滑杆按钮的菜单选择；悬停标注后可拖动控制点编辑 |
 | 画笔 / 橡皮擦 | **P / E**；画笔支持平滑手绘与贝塞尔曲线，橡皮擦可局部擦除笔迹 |
-| 调整截图范围 | 拖动边缘或四角；**空格 + 拖动**平移选区 |
+| 调整截图范围 | 悬停边缘高亮，拖动边缘或四角；**空格 + 拖动**平移选区 |
 | 撤销 / 重做 | **⌘Z / ⇧⌘Z** |
 | 保存 PNG / 取消截图 | **⌘S / Esc**；选区外右键也可退出 |
 
@@ -72,7 +72,7 @@ Press **Control + Shift + Command + 5**, drag a region, and annotate. **Return /
 | Rounded dashed rectangle / arrow | Left-drag / right-drag in the default mode |
 | Circles, lines, and other shapes | Choose from the sliders menu; hover and drag control points to edit |
 | Pen / eraser | **P / E**; smooth freehand or Bézier paths, with partial stroke erasing |
-| Resize / move the crop | Drag an edge or corner / **Space + drag** |
+| Resize / move the crop | Hover to highlight an edge, then drag an edge or corner / **Space + drag** |
 | Undo / redo | **⌘Z / ⇧⌘Z** |
 | Save PNG / cancel | **⌘S / Esc**; right-click outside the crop also exits |
 
