@@ -21,6 +21,7 @@ import ScreenCaptureKit
     private var permissionRestartPlanned = false
     private var explicitQuit = false
     private var sessionEnding = false
+    private var installingUpdate = false
     private var launchFinished = false
     private var captureRequestedDuringLaunch = false
     private var permissionUpgrade: ScreenPermissionUpgrade!
@@ -44,6 +45,16 @@ import ScreenCaptureKit
         UserDefaults.standard.set(true, forKey: "hasLaunched")
         capture.onError = { [weak self] in self?.showError($0) }
         capture.onPermissionNeeded = { [weak self] in self?.showPermissionHelp() }
+        capture.makeUpdatePanel = { [weak self] onClose in
+            UpdatePanel(onClose: onClose, install: { [weak self] staged in
+                guard let self, !self.sessionEnding, !self.permissionRestartPlanned,
+                      self.capture.isActive, !self.installingUpdate else {
+                    staged.discard()
+                    throw CancellationError()
+                }
+                try await self.installUpdate(staged)
+            })
+        }
         capture.onCaptureReady = { [weak self] in
             self?.permissionPrompt.captureSucceeded()
             self?.permissionLifecycle.cancel()
@@ -78,7 +89,8 @@ import ScreenCaptureKit
             capture.begin(demo: true)
         } else if CommandLine.arguments.contains("--capture") {
             beginAuthorizedCapture()
-        } else if ApplicationLaunchContext.showsWelcome(firstLaunch: firstLaunch,
+        } else if !CommandLine.arguments.contains("--after-update"),
+                  ApplicationLaunchContext.showsWelcome(firstLaunch: firstLaunch,
                     captureRequested: captureRequestedDuringLaunch, event: launchEvent) {
             showWelcome()
         }
@@ -86,6 +98,20 @@ import ScreenCaptureKit
             captureRequestedDuringLaunch = false
             captureFromShortcut()
         }
+    }
+
+    private func installUpdate(_ staged: StagedUpdate) async throws {
+        installingUpdate = true
+        hotKey.unregister()
+        do {
+            try await staged.install(launch: AppUpdate.launch)
+        } catch {
+            installingUpdate = false
+            hotKey.register()
+            throw error
+        }
+        installingUpdate = false
+        quit()
     }
 
     private func configureMenu() {
@@ -411,11 +437,13 @@ import ScreenCaptureKit
 
     @objc private func openHelp() { NSWorkspace.shared.open(URL(string: "https://github.com/AnthemZhou/Nebula-ScreenShot#使用")!) }
     @objc private func displaysChanged() {
+        guard !installingUpdate else { return }
         if capture.isActive { capture.finish() }
         capture.displaysChanged(prepare: !permissionFlowActive && !permissionPrompt.isWaiting && !permissionUpgrade.isPending)
     }
     @objc private func openRepository() { NSWorkspace.shared.open(URL(string: "https://github.com/AnthemZhou/Nebula-ScreenShot")!) }
     @objc private func quit() {
+        guard !installingUpdate else { return }
         explicitQuit = true
         permissionRecoveryTask?.cancel()
         permissionLifecycle.cancel()
@@ -445,6 +473,7 @@ import ScreenCaptureKit
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let context = currentQuitContext()
+        if installingUpdate && !sessionEnding && !context.systemQuit { return .terminateCancel }
         let (event, reason, origin) = (context.event, context.reason, context.origin)
         let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let ending = sessionEnding || context.systemQuit
@@ -462,11 +491,14 @@ import ScreenCaptureKit
         return .terminateNow
     }
     func applicationDidBecomeActive(_ notification: Notification) {
+        guard !installingUpdate else { return }
         if !hotKey.isRegistered { hotKey.register() }
         capture.restoreKeyboardFocusIfNeeded()
         if launchFinished { Task { await loginItem.refresh() } }
     }
-    func applicationDidResignActive(_ notification: Notification) { capture.applicationLostFocus() }
+    func applicationDidResignActive(_ notification: Notification) {
+        if !installingUpdate { capture.applicationLostFocus() }
+    }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard ApplicationLaunchContext.showsWelcomeOnReopen(launchFinished: launchFinished,
                 event: NSAppleEventManager.shared().currentAppleEvent) else { return false }

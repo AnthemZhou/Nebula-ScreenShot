@@ -1,5 +1,11 @@
 # Manual acceptance checks
 
+## v1.2.0 (build 72)
+
+- Select a tall, narrow area with room beside it. Check that the toolbar stays clear of the selection and its reflection follows the pointer. Open the pen menu in Chinese and English. The two Default controls should align close to the labels. Drag-release on a title to switch modes for this capture, or on a radio button to persist the choice.
+- Choose **Sliders → Check for Updates…**. Check that clicking behind the panel cannot change the crop and that Escape returns to the same annotations. With v1.2.0 as the latest stable release, expect **You’re up to date**. Try a second capture immediately after closing the first.
+- After packaging, run `bash scripts/check-updates.sh` on the Universal ZIP. This uses a temporary app to test integrity checks, replacement, rollback and cleanup without changing the installed app.
+
 ## v1.1.10 packaging (build 67)
 
 Build 67 packages the build 66 edge renderer with release metadata; the screenshot and annotation behavior is unchanged.

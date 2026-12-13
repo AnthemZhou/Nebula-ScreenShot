@@ -4,6 +4,10 @@ import NebulaCore
 
 @MainActor final class GlassTestHost: NSView {
     override var isFlipped: Bool { true }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(srgbRed: 0.22, green: 0.75, blue: 0.45, alpha: 1).setFill()
+        dirtyRect.fill()
+    }
 }
 
 enum CheckFailure: Error { case failed(String) }
@@ -77,6 +81,25 @@ MainActor.assumeIsolated {
         }
         try save(bright, "glass-white"); try save(dark, "glass-black")
         print("PASS: dark backing, visible rim, matching rows and transparent gap")
+
+        // A colored strip above the toolbar can only reach it by reflection.
+        // Keep the central icon area neutral and the lower pill independent.
+        let strip = synthetic { _, y in y < 309 ? (0, 120, 255) : (0, 0, 0) }
+        let reflected = try render(strip, frame)
+        let rimBlue = pixel(reflected, 440, 6).b - pixel(dark, 440, 6).b
+        try check(rimBlue > 0.02, "Nearby color must reflect at the curved optical edge")
+        for y in [40, 118] {
+            try check(abs(pixel(reflected, 440, y).b - pixel(dark, 440, y).b) < 0.005,
+                      "Reflections must not wash over the face or another row")
+        }
+        var overlapping = frame
+        overlapping.selection = CGRect(origin: .zero, size: frame.canvasSize)
+        let undimmed = try render(white, overlapping)
+        for y in [40, 118] {
+            try check(pixel(undimmed, 440, y).b < 0.30,
+                      "Both rows need a dark backing even when placed over an undimmed white crop")
+        }
+        print("PASS: localized edge reflections and contrast over an undimmed selection")
 
         let bands = synthetic { x, y in
             if y < 280 { return (255, 20, 10) }
@@ -180,6 +203,16 @@ MainActor.assumeIsolated {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.001))
             }
             try check(toolbar.hasRenderedGlass, "Actual toolbar must display the completed Metal frame")
+            // Change hint width and return to the first layout in one run-loop
+            // turn, before the intermediate Metal render can be delivered.
+            toolbar.update(tool: .pin, ink: .blue, lineWidth: 3.5, history: AnnotationHistory(),
+                           textMode: true, textHint: "Select text")
+            toolbar.layoutSubtreeIfNeeded()
+            toolbar.update(tool: .pin, ink: .blue, lineWidth: 3.5, history: AnnotationHistory())
+            toolbar.layoutSubtreeIfNeeded()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            try check(toolbar.hasRenderedGlass, "Returning quickly from text mode must not strand the toolbar on fallback glass")
+            print("PASS: quick tool switches retain both glass surfaces")
         }
         func descendants(_ v: NSView) -> [NSView] { v.subviews.flatMap { [$0] + descendants($0) } }
         let buttons = descendants(toolbar).compactMap { $0 as? NSButton }
@@ -209,6 +242,19 @@ MainActor.assumeIsolated {
             }
         }
         try check(hintInk > 30, "Copy hint must remain visible after the shared Metal bitmap is installed")
+        let composite = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+        host.cacheDisplay(in: host.bounds, to: composite)
+        let hostScale = CGFloat(composite.pixelsWide) / host.bounds.width
+        // Compare in the same bitmap, since AppKit uses the display profile.
+        let background = composite.colorAt(x: 10, y: 10)!.usingColorSpace(.sRGB)!
+        for surface in toolbar.subviews {
+            let p = surface.convert(CGPoint(x: 1, y: 1), to: host)
+            let c = composite.colorAt(x: Int(p.x * hostScale), y: Int(p.y * hostScale))!.usingColorSpace(.sRGB)!
+            try check(c.alphaComponent > 0.99 && abs(c.greenComponent - background.greenComponent) < 0.01 &&
+                      abs(c.redComponent - background.redComponent) < 0.01 &&
+                      abs(c.blueComponent - background.blueComponent) < 0.01,
+                      "Transparent glass corners must preserve the existing canvas pixels")
+        }
         for button in buttons where button.isEnabled {
             let center = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY), to: toolbar.superview)
             try check(toolbar.hitTest(center) === button, "GPU backdrop must not intercept buttons")
@@ -216,6 +262,39 @@ MainActor.assumeIsolated {
         if CommandLine.arguments.count > 1 {
             try bitmap.representation(using: .png, properties: [:])!.write(to:
                 URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("toolbar-with-controls.png"))
+        }
+        if !reduceTransparency, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+           let row = inks.first?.superview {
+            // Use the gap between swatches so the measurement samples the
+            // shared reflection rather than a button's own hover treatment.
+            func hoverSample(at x: CGFloat) throws -> NSBitmapImageRep {
+                let position = row.convert(CGPoint(x: x, y: 20), to: nil)
+                guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: position,
+                    modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 0, pressure: 0) else {
+                    throw CheckFailure.failed("Unable to create a toolbar hover event")
+                }
+                row.mouseMoved(with: event)
+                let rep = toolbar.bitmapImageRepForCachingDisplay(in: toolbar.bounds)!
+                toolbar.cacheDisplay(in: toolbar.bounds, to: rep)
+                return rep
+            }
+            let x = inks[2].frame.maxX
+            let hovered = try hoverSample(at: x)
+            let moved = try hoverSample(at: row.bounds.maxX - 48)
+            let cleared = try hoverSample(at: -10)
+            func red(_ rep: NSBitmapImageRep, at x: CGFloat) -> CGFloat {
+                rep.colorAt(x: Int(x * scale), y: Int(20 * scale))!.usingColorSpace(.sRGB)!.redComponent
+            }
+            try check(red(hovered, at: x) > red(bitmap, at: x) + 0.035 &&
+                      abs(red(moved, at: x) - red(bitmap, at: x)) < 0.01 &&
+                      abs(red(cleared, at: x) - red(bitmap, at: x)) < 0.01,
+                      "The reflection must stay local and clear as the pointer moves away")
+            try check(hovered.colorAt(x: 0, y: 0)!.alphaComponent < 0.01 &&
+                      hovered.colorAt(x: Int(x * scale), y: Int(44 * scale))!.alphaComponent < 0.01,
+                      "Hover lighting must not spill into the transparent corners or gap")
+            try save(hovered.cgImage!, "toolbar-hover")
+            print("PASS: shared pointer reflection moves and clears without leaving the glass")
         }
         // The shared Metal bitmap still contains both rows. Hiding/fading the
         // lower surface must remove its glass as well as its foreground text.

@@ -34,7 +34,10 @@ open "dist/Nebula ScreenShot.app"
 
 ```sh
 ./scripts/package.sh --universal
+bash scripts/check-updates.sh
 ```
+
+`check-updates.sh` 使用临时应用副本验证升级、错误回滚和清理，不会替换本机已安装的应用。
 
 输出位于 `dist/`，包含 ZIP 和 SHA-256 校验文件。默认 ad-hoc 签名；可通过 `CODE_SIGN_IDENTITY` 指定自己的签名身份。本地开发应使用固定的 Apple Development 身份，以便跨构建保持 TCC 授权；面向用户的发行应使用 Developer ID Application。Developer ID 正式分发还需自行配置 hardened runtime、notarization 与 stapling；此脚本不宣称完成公证。
 

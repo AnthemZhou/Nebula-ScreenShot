@@ -63,6 +63,15 @@ func check(_ condition: Bool, _ message: String) throws {
     override func keyDown(with event: NSEvent) { received += 1 }
 }
 
+@MainActor final class TestUpdatePanel: NSPanel {
+    var onClose: (() -> Void)?
+    override func cancelOperation(_ sender: Any?) {
+        parent?.removeChildWindow(self)
+        close()
+        onClose?()
+    }
+}
+
 @MainActor func checkCaptureInput() async throws {
     let context = CGContext(data: nil, width: 128, height: 128, bitsPerComponent: 8, bytesPerRow: 0,
                             space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -110,6 +119,30 @@ func check(_ condition: Bool, _ message: String) throws {
                       "Dark canvas must receive clicks instead of passing through to the desktop")
         }
         let sink = KeyboardSink(frame: CGRect(x: 400, y: 40, width: 10, height: 10))
+        if cycle == 0 {
+            var checks = 0
+            coordinator.makeUpdatePanel = { onClose in
+                checks += 1
+                let dialog = TestUpdatePanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 140),
+                                             styleMask: [.titled], backing: .buffered, defer: false)
+                dialog.isReleasedWhenClosed = false
+                dialog.onClose = onClose
+                return dialog
+            }
+            let original = canvas.selection
+            canvas.onCheckForUpdates?()
+            canvas.onCheckForUpdates?()
+            try await waitFor { panel.editorDialog != nil }
+            try key(panel, code: 36, down: true)
+            try key(panel, code: 36, down: false)
+            try key(panel, code: 8, down: true, command: true, equivalent: true)
+            try check(checks == 1 && coordinator.panels.allSatisfy { $0.editorDialog != nil } && encoder.calls == 0,
+                      "Only one update panel may open and it must block exports on every display")
+            try key(panel, code: 53, down: true)
+            try check(coordinator.panels.allSatisfy { $0.editorDialog == nil } && coordinator.isActive &&
+                      original != nil && canvas.selection == original,
+                      "Esc in the update panel must resume the same capture")
+        }
         canvas.addSubview(sink)
         try check(panel.makeFirstResponder(sink), "Fixture must give first responder to another control")
         try key(panel, code: code, down: true, command: code == 8, equivalent: code == 8)
@@ -300,6 +333,13 @@ func check(_ condition: Bool, _ message: String) throws {
               "Late export copied data or closed the next capture")
     source.complete(102, image: image)
     try await waitFor { ready == 2 }
+    // An AppKit menu can finish tracking after its original canvas was removed.
+    // No action from that canvas should ever target this fresh capture.
+    canvas.onCancel?()
+    try check(coordinator.isActive, "A stale cancel must not dismiss the next capture")
+    canvas.onCopy?(bitmap)
+    await Task.yield()
+    try check(encoder.calls == 1, "A stale editor action must not start a new export")
     let nextCanvas = coordinator.panels[0].contentView as! CaptureCanvas
     nextCanvas.onCopy?(bitmap)
     try await waitFor { encoder.calls == 2 }

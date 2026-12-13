@@ -4,6 +4,12 @@ import CoreText
 import QuartzCore
 import NebulaCore
 
+@MainActor private var allowsPointerLight: Bool {
+    let workspace = NSWorkspace.shared
+    return !workspace.accessibilityDisplayShouldReduceTransparency &&
+           !workspace.accessibilityDisplayShouldReduceMotion
+}
+
 @MainActor private final class ToolbarInkButton: NSButton {
     let ink: Ink
     var onChoose: ((Ink) -> Void)?
@@ -41,11 +47,11 @@ import NebulaCore
     override func resetCursorRects() { addCursorRect(bounds, cursor: .arrow) }
 
     override func draw(_ dirtyRect: NSRect) {
-        if hovering || isHighlighted {
-            NSColor.white.withAlphaComponent(isHighlighted ? 0.20 : 0.10).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
-        }
         let dot = NSRect(x: bounds.midX - 6, y: bounds.midY - 6, width: 12, height: 12)
+        if isEnabled && (hovering || isHighlighted) {
+            NSColor.white.withAlphaComponent(isHighlighted ? 0.22 : 0.11).setFill()
+            NSBezierPath(ovalIn: dot.insetBy(dx: -4.5, dy: -4.5)).fill()
+        }
         ink.color.setFill()
         NSBezierPath(ovalIn: dot).fill()
         if state == .on {
@@ -122,11 +128,19 @@ import NebulaCore
     override func draw(_ dirtyRect: NSRect) {
         let selected = state == .on
         let foreground: NSColor
-        if isEnabled && (selected || hovering || isHighlighted) {
-            NSColor.white.withAlphaComponent(isHighlighted ? 0.24 : (selected ? 0.17 : 0.09)).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+        if isEnabled && (selected || isHighlighted || (hovering && !allowsPointerLight)) {
+            let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+            let radius = min(10, rect.width * 0.36)
+            let cap = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+            let base: CGFloat = isHighlighted ? 0.19 : (selected ? 0.12 : 0.045)
+            NSGradient(colorsAndLocations: (.white.withAlphaComponent(base + 0.12), 0),
+                       (.white.withAlphaComponent(base), 0.54),
+                       (.white.withAlphaComponent(base + 0.045), 1))?.draw(in: cap, angle: -90)
+            NSColor.white.withAlphaComponent(isHighlighted ? 0.40 : 0.25).setStroke()
+            cap.lineWidth = 0.6
+            cap.stroke()
         }
-        foreground = NSColor(white: isEnabled ? (selected ? 0.97 : 0.80) : 0.41, alpha: 1)
+        foreground = NSColor(white: isEnabled ? (selected || hovering ? 1 : 0.85) : 0.44, alpha: 1)
         let iconSize: CGFloat = min(19, max(0, bounds.width - 8))
         let iconRect = NSRect(x: bounds.midX - iconSize / 2, y: bounds.midY - iconSize / 2,
                               width: iconSize, height: iconSize)
@@ -178,33 +192,34 @@ import NebulaCore
     private var tracking: NSTrackingArea?
     private var activated = false
 
-    init(mode: PenMode, selected: Bool, isDefault: Bool, width: CGFloat,
+    init(mode: PenMode, selected: Bool, isDefault: Bool, titleWidth: CGFloat,
          choose: @escaping () -> Void, setDefault: @escaping () -> Void) {
         self.selected = selected; chooseMode = choose; chooseDefault = setDefault
-        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 32))
+        let radioTitle = L10n.text("默认", "Default")
+        let radioFont = NSFont.menuFont(ofSize: 12)
+        let radioWidth = ceil(radioTitle.size(withAttributes: [.font: radioFont]).width) + 25
+        // Anchor both columns to the longest mode title, even if AppKit widens the menu.
+        let titleFrame = NSRect(x: 25, y: 4, width: titleWidth, height: 24)
+        let radioFrame = NSRect(x: titleFrame.maxX + 12, y: 4, width: radioWidth, height: 24)
+        super.init(frame: NSRect(x: 0, y: 0, width: radioFrame.maxX + 10, height: 32))
         autoresizingMask = [.width]
+        modeButton.frame = titleFrame
         modeButton.title = mode.title; modeButton.font = .menuFont(ofSize: 13)
         modeButton.isBordered = false; modeButton.alignment = .left
         modeButton.target = self; modeButton.action = #selector(selectMode)
         modeButton.identifier = NSUserInterfaceItemIdentifier("pen-mode-" + mode.rawValue)
         modeButton.setAccessibilityLabel(mode.title)
         defaultButton.setButtonType(.radio)
-        defaultButton.title = L10n.text("默认", "Default"); defaultButton.font = .menuFont(ofSize: 12)
+        defaultButton.frame = radioFrame
+        defaultButton.title = radioTitle; defaultButton.font = radioFont
         defaultButton.state = isDefault ? .on : .off
         defaultButton.target = self; defaultButton.action = #selector(selectDefault)
         defaultButton.identifier = NSUserInterfaceItemIdentifier("pen-default-" + mode.rawValue)
         defaultButton.setAccessibilityLabel(L10n.text("将\(mode.title)设为默认", "Use \(mode.title) by default"))
         defaultButton.toolTip = L10n.text("后续截图使用这个画笔模式", "Use this pen mode in future captures")
         addSubview(modeButton); addSubview(defaultButton)
-        layout()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func layout() {
-        super.layout()
-        let width: CGFloat = L10n.text("默认", "Default").size(withAttributes: [.font: NSFont.menuFont(ofSize: 12)]).width + 25
-        defaultButton.frame = NSRect(x: bounds.width - width - 10, y: 4, width: width, height: 24)
-        modeButton.frame = NSRect(x: 25, y: 4, width: defaultButton.frame.minX - 33, height: 24)
-    }
     override func hitTest(_ point: NSPoint) -> NSView? { bounds.contains(convert(point, from: superview)) ? self : nil }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -254,9 +269,7 @@ import NebulaCore
     }
 }
 
-/// Retain native clear glass's stable lighting. Feather the fixed dark scrim
-/// away from its optical edge so it doesn't flatten the refraction and rim.
-/// Both rows share this treatment, including the older-system blur fallback.
+/// Immediate, static approximation while Metal is pending or unavailable.
 @MainActor private class ToolbarGlassContent: NSView {
     var cornerRadius: CGFloat = 14
     var drawsFallback = true { didSet { needsDisplay = true } }
@@ -266,22 +279,10 @@ import NebulaCore
         let rect = bounds.insetBy(dx: AnnotationToolbar.glassInset, dy: AnnotationToolbar.glassInset)
         guard rect.width > 4, rect.height > 4 else { return }
         let shape = NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius)
-        // Leave the optical edge unobscured; feather the dark center inward.
-        // Nine small rounded fills form a 2 pt feather; no offscreen blur or
-        // animation is needed when the crop and toolbar move. The center lets
-        // more backdrop color through than the previous uniform 68% overlay.
-        var previousOpacity: CGFloat = 0
-        for step in 0...8 {
-            let inset = CGFloat(step) * 0.25
-            let opacity = 0.54 * (0.45 + 0.55 * sin(CGFloat(step) / 8 * .pi / 2))
-            NSColor.black.withAlphaComponent((opacity - previousOpacity) / (1 - previousOpacity)).setFill()
-            NSBezierPath(roundedRect: rect.insetBy(dx: inset, dy: inset),
-                         xRadius: max(0, cornerRadius - inset), yRadius: max(0, cornerRadius - inset)).fill()
-            previousOpacity = opacity
-        }
-        NSGradient(colorsAndLocations: (NSColor.white.withAlphaComponent(0.075), 0),
-                   (NSColor.white.withAlphaComponent(0.005), 0.48),
-                   (NSColor.white.withAlphaComponent(0.025), 1))?.draw(in: shape, angle: -90)
+        NSGradient(colorsAndLocations: (NSColor.white.withAlphaComponent(0.14), 0),
+                   (NSColor.white.withAlphaComponent(0.005), 0.18),
+                   (NSColor.white.withAlphaComponent(0.018), 0.72),
+                   (NSColor.white.withAlphaComponent(0.12), 1))?.draw(in: shape, angle: -90)
         // Directional specular light avoids a uniform, opaque white outline.
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         context.saveGState()
@@ -291,17 +292,57 @@ import NebulaCore
         context.setLineWidth(0.65)
         context.replacePathWithStrokedPath()
         context.clip()
-        NSGradient(colorsAndLocations: (NSColor.white.withAlphaComponent(0.28), 0),
-                   (NSColor.white.withAlphaComponent(0.07), 0.50),
-                   (NSColor.white.withAlphaComponent(0.18), 1))?.draw(in: rect, angle: -90)
+        NSGradient(colorsAndLocations: (NSColor.white.withAlphaComponent(0.52), 0),
+                   (NSColor.white.withAlphaComponent(0.19), 0.50),
+                   (NSColor.white.withAlphaComponent(0.42), 1))?.draw(in: rect, angle: -15)
         context.restoreGState()
     }
 }
 
 @MainActor private final class ToolbarRowContent: ToolbarGlassContent {
     var separators: [NSRect] = [] { didSet { needsDisplay = true } }
+    private var pointer: CGPoint?
+    private var lightTracking: NSTrackingArea?
+    private let light = NSGradient(colorsAndLocations:
+        (NSColor.white.withAlphaComponent(0.105), 0),
+        (NSColor.white.withAlphaComponent(0.048), 0.45),
+        (NSColor.white.withAlphaComponent(0), 1))
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard lightTracking == nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited,
+            .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        lightTracking = area
+    }
+
+    // Share a single reflection across the row. Only this narrow patch is
+    // invalidated on pointer motion; the Metal backdrop stays cached.
+    private func moveLight(to point: CGPoint?) {
+        guard pointer != point else { return }
+        for p in [pointer, point].compactMap({ $0 }) {
+            setNeedsDisplay(NSRect(x: p.x - 74, y: 0, width: 148, height: bounds.height))
+        }
+        pointer = point
+    }
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseMoved(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        moveLight(to: bounds.contains(p) && allowsPointerLight ? p : nil)
+    }
+    override func mouseExited(with event: NSEvent) { moveLight(to: nil) }
+    override func viewDidHide() { super.viewDidHide(); moveLight(to: nil) }
+
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
+        if let pointer, let light, allowsPointerLight {
+            let rect = bounds.insetBy(dx: AnnotationToolbar.glassInset, dy: AnnotationToolbar.glassInset)
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(roundedRect: rect, xRadius: cornerRadius, yRadius: cornerRadius).addClip()
+            light.draw(fromCenter: pointer, radius: 0, toCenter: pointer, radius: 72, options: [])
+            NSGraphicsContext.restoreGraphicsState()
+        }
         NSColor.white.withAlphaComponent(0.20).setFill()
         for rect in separators { rect.fill() }
     }
@@ -341,12 +382,14 @@ import NebulaCore
             // share one bitmap: the hint must never paint over toolbar icons.
             NSGraphicsContext.saveGraphicsState()
             NSBezierPath(rect: bounds).addClip()
+            // Preserve the canvas outside the rounded silhouettes, including
+            // when AppKit draws the hierarchy into one backing store.
             image.draw(in: CGRect(origin: CGPoint(x: -imageOrigin.x, y: -imageOrigin.y), size: image.size),
-                       from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
+                       from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             NSGraphicsContext.restoreGraphicsState()
         } else {
             let rect = bounds.insetBy(dx: AnnotationToolbar.glassInset, dy: AnnotationToolbar.glassInset)
-            NSColor(white: 0.08, alpha: opaqueFallback ? 1 : 0.42).setFill()
+            NSColor(white: 0.095, alpha: opaqueFallback ? 1 : 0.84).setFill()
             NSBezierPath(roundedRect: rect, xRadius: min(14, rect.height / 2),
                          yRadius: min(14, rect.height / 2)).fill()
         }
@@ -384,6 +427,7 @@ import NebulaCore
     var onUndo: (() -> Void)?
     var onRedo: (() -> Void)?
     var onSave: (() -> Void)?
+    var onCheckForUpdates: (() -> Void)?
     var onText: (() -> Void)?
     var onPenMode: ((PenMode) -> Void)?
 
@@ -412,7 +456,9 @@ import NebulaCore
     private var glassSelection: CGRect?
     private var renderedGlassFrame: GlassFrame?
     private var staticPreview = false
-    var hasRenderedGlass: Bool { (surface as? ToolbarGlassSurface)?.image != nil }
+    var hasRenderedGlass: Bool {
+        (surface as? ToolbarGlassSurface)?.image != nil && (hintSurface as? ToolbarGlassSurface)?.image != nil
+    }
     private let copyHint = ToolbarHintLabel(labelWithString: L10n.text("回车以复制到剪贴板", "Press Return to copy to clipboard"))
     private let copyFeedback = ToolbarHintLabel(labelWithString: L10n.text("复制成功", "Copied to clipboard"))
     private var copyFeedbackTask: Task<Void, Never>?
@@ -547,8 +593,12 @@ import NebulaCore
         let hintWidth = min(bounds.width, ceil(copyHint.intrinsicContentSize.width) + 24)
         let backingScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
         let textOffset: CGFloat = textMode ? 1 / max(1, backingScale) : 0
-        hintSurface.frame = NSRect(x: (bounds.width - hintWidth) / 2, y: Self.rowHeight + Self.rowSpacing(for: backingScale) - textOffset,
-                                   width: hintWidth, height: Self.hintHeight)
+        let hintFrame = NSRect(x: (bounds.width - hintWidth) / 2, y: Self.rowHeight + Self.rowSpacing(for: backingScale) - textOffset,
+                               width: hintWidth, height: Self.hintHeight)
+        if hintSurface.frame != hintFrame {
+            hintSurface.frame = hintFrame
+            window?.invalidateCursorRects(for: self)
+        }
         hintContent.frame = hintSurface.bounds
         copyHint.frame = hintContent.bounds.insetBy(dx: 12, dy: 0)
         copyFeedback.frame = copyHint.frame
@@ -635,7 +685,8 @@ import NebulaCore
     }
 
     func containsInteractivePoint(_ point: CGPoint) -> Bool {
-        bounds.contains(point) && (!hintSurface.isHidden || point.y < surface.frame.maxY)
+        // The space between and beside the two rows still belongs to the crop.
+        surface.frame.contains(point) || (!hintSurface.isHidden && hintSurface.frame.contains(point))
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -662,9 +713,23 @@ import NebulaCore
             selectionRadius: SelectionGeometry.cornerRadius(in: selection),
             row: surface.frame.insetBy(dx: inset, dy: inset),
             hint: hintSurface.frame.insetBy(dx: inset, dy: inset))
-        if let previous = renderedGlassFrame,
-           previous.size != frame.size || previous.row != frame.row || previous.hint != frame.hint {
-            clearGlassImage()
+        if let previous = renderedGlassFrame {
+            if previous.size != frame.size || previous.row != frame.row {
+                // Discard the renderer's completed-frame marker along with its
+                // pixels, even if the next resize returns to the original size.
+                glassRenderer.suspend()
+                clearGlassImage()
+            } else if let hint = hintSurface as? ToolbarGlassSurface {
+                // Both surfaces share one image. Keep the unchanged toolbar
+                // lit while a differently sized hint renders. A quick A → B → A
+                // switch can reuse A immediately, without another GPU frame.
+                let image = previous.hint == frame.hint ? (surface as? ToolbarGlassSurface)?.image : nil
+                if hint.image !== image {
+                    hint.image = image
+                    hintContent.drawsFallback = image == nil
+                    hint.needsDisplay = true
+                }
+            }
         }
         glassRenderer.update(image: image, frame: frame)
     }
@@ -676,7 +741,10 @@ import NebulaCore
     override func rightMouseDown(with event: NSEvent) {}
     override func rightMouseDragged(with event: NSEvent) {}
     override func rightMouseUp(with event: NSEvent) {}
-    override func resetCursorRects() { addCursorRect(hintSurface.isHidden ? surface.frame : bounds, cursor: .arrow) }
+    override func resetCursorRects() {
+        addCursorRect(surface.frame, cursor: .arrow)
+        if !hintSurface.isHidden { addCursorRect(hintSurface.frame, cursor: .arrow) }
+    }
 
     func update(tool: AnnotationTool, ink: Ink, lineWidth: CGFloat, history: AnnotationHistory,
                 canExport: Bool = true, isExporting: Bool = false, textMode: Bool = false, textHint: String? = nil,
@@ -769,21 +837,25 @@ import NebulaCore
         let modeItem = NSMenuItem(title: L10n.text("画笔模式", "Pen mode"), action: nil, keyEquivalent: "")
         modeItem.submenu = penModesMenu()
         menu.addItem(modeItem)
+        menu.addItem(.separator())
+        menu.addItem(makeItem(L10n.text("检查更新…", "Check for Updates…"),
+                              symbol: "arrow.triangle.2.circlepath", action: #selector(checkForUpdates)))
         return menu
     }
+
+    @objc private func checkForUpdates() { onCheckForUpdates?() }
 
     private func penModesMenu() -> NSMenu {
         let menu = makeMenu()
         let defaultMode = PenPreferences.defaultMode(in: preferences)
         let font = NSFont.menuFont(ofSize: 13)
-        let widest = PenMode.allCases.map { $0.title.size(withAttributes: [.font: font]).width }.max() ?? 200
-        let radioWidth = L10n.text("默认", "Default").size(withAttributes: [.font: NSFont.menuFont(ofSize: 12)]).width + 25
+        let widest = PenMode.allCases.map { $0.title.size(withAttributes: [.font: font]).width }.max() ?? 0
         for mode in PenMode.allCases {
             let item = makeItem(mode.title, action: #selector(selectPenMode(_:)))
             item.representedObject = mode.rawValue
             item.state = penMode == mode ? .on : .off
             let row = PenModeMenuRow(mode: mode, selected: penMode == mode, isDefault: defaultMode == mode,
-                width: max(270, widest + radioWidth + 60), choose: { [weak self] in self?.choosePenMode(mode) },
+                titleWidth: ceil(widest) + 2, choose: { [weak self] in self?.choosePenMode(mode) },
                 setDefault: { [weak self] in
                     guard let self else { return }
                     PenPreferences.setDefaultMode(mode, in: self.preferences)

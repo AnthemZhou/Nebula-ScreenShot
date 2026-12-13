@@ -9,11 +9,26 @@ import Carbon
 
 @MainActor final class CapturePanel: NSPanel {
     var allowsKey = true
+    weak var editorDialog: NSPanel?
     var onKeyEvent: ((NSEvent) -> Bool)?
     override var canBecomeKey: Bool { allowsKey }
     override var canBecomeMain: Bool { false }
 
     override func sendEvent(_ event: NSEvent) {
+        // Keep every screen covered without letting a click behind the dialog
+        // edit the crop, trigger an export or reach another application.
+        if let editorDialog {
+            switch event.type {
+            case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+                editorDialog.makeKeyAndOrderFront(nil)
+            case .mouseMoved, .cursorUpdate:
+                NSCursor.arrow.set()
+            case .keyDown:
+                if event.keyCode == 53 && !event.isARepeat { editorDialog.cancelOperation(nil) }
+            default: break
+            }
+            return
+        }
         if (event.type == .keyDown || event.type == .keyUp), onKeyEvent?(event) == true {
             return
         }
@@ -21,6 +36,7 @@ import Carbon
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if editorDialog != nil { return true }
         if event.modifierFlags.contains(.command),
            ["a", "c", "s", "z"].contains(event.charactersIgnoringModifiers?.lowercased() ?? ""), let onKeyEvent {
             return onKeyEvent(event)
@@ -39,6 +55,8 @@ import Carbon
     private var captureTask: Task<Void, Never>?
     private var exportTask: Task<Void, Never>?
     private var savePanel: NSSavePanel?
+    private var updatePanel: NSPanel?
+    var makeUpdatePanel: ((_ onClose: @escaping () -> Void) -> NSPanel)?
     private var sessionID: UUID?
     private var previousApplication: NSRunningApplication?
     private weak var selectedCanvas: CaptureCanvas?
@@ -77,7 +95,7 @@ import Carbon
         sessionID = session
         previousApplication = presentsWindows ? NSWorkspace.shared.frontmostApplication : nil
         let screens = NSScreen.screens
-        preparePanels(screens)
+        preparePanels(screens, session: session)
         let prepared = ProcessInfo.processInfo.systemUptime
         captureTask = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -138,9 +156,14 @@ import Carbon
         if shouldPrepare { prepare() }
     }
 
-    private func preparePanels(_ screens: [NSScreen]) {
+    private func preparePanels(_ screens: [NSScreen], session: UUID) {
+        // AppKit may retain a panel through a tracking loop. Bind every action
+        // to the capture that created it, including work deferred past a menu.
+        let activeSession: () -> CaptureCoordinator? = { [weak self] in
+            self?.sessionID == session ? self : nil
+        }
         if presentsWindows {
-            pendingEscape.onPress = { [weak self] in self?.finish() }
+            pendingEscape.onPress = { activeSession()?.finish() }
             pendingEscape.register()
         }
         for screen in screens {
@@ -162,33 +185,40 @@ import Carbon
             panel.acceptsMouseMovedEvents = true
             panel.isReleasedWhenClosed = false
             let canvas = CaptureCanvas(frame: CGRect(origin: .zero, size: screen.frame.size), pixelScale: screen.backingScaleFactor)
-            canvas.onCancel = { [weak self] in self?.finish() }
-            canvas.onCopy = { [weak self] in self?.copy($0) }
-            canvas.onCopyText = { [weak self, weak canvas] text in
+            canvas.onCancel = { activeSession()?.finish() }
+            canvas.onCopy = { activeSession()?.copy($0) }
+            canvas.onCopyText = { [weak canvas] text in
                 guard let canvas else { return }
-                self?.copyText(text, from: canvas)
+                activeSession()?.copyText(text, from: canvas)
             }
-            canvas.onSave = { [weak self] in self?.save($0) }
-            canvas.onReselect = { [weak self] in
-                self?.selectedCanvas = nil
-                for panel in self?.panels ?? [] {
-                    (panel.contentView as? CaptureCanvas)?.resetSelection()
-                    if self?.presentsWindows == true { panel.orderFrontRegardless() }
+            canvas.onSave = { activeSession()?.save($0) }
+            canvas.onCheckForUpdates = { [weak panel] in
+                // Wait for NSMenu tracking to restore the capture window level.
+                DispatchQueue.main.async { [weak panel] in
+                    if let panel { activeSession()?.showUpdates(over: panel) }
                 }
             }
-            canvas.onBeginSelection = { [weak self, weak panel, weak canvas] in
-                guard let self, let canvas else { return }
-                self.selectedCanvas = canvas
+            canvas.onReselect = {
+                guard let owner = activeSession() else { return }
+                owner.selectedCanvas = nil
+                for panel in owner.panels {
+                    (panel.contentView as? CaptureCanvas)?.resetSelection()
+                    if owner.presentsWindows { panel.orderFrontRegardless() }
+                }
+            }
+            canvas.onBeginSelection = { [weak panel, weak canvas] in
+                guard let owner = activeSession(), let canvas else { return }
+                owner.selectedCanvas = canvas
                 // Keep every display covered. Hiding the other panels allowed
                 // clicks to activate an underlying app while the crop stayed dark.
-                for other in self.panels where other !== panel {
+                for other in owner.panels where other !== panel {
                     (other.contentView as? CaptureCanvas)?.resetSelection()
                 }
-                self.restoreKeyboardFocusIfNeeded()
+                owner.restoreKeyboardFocusIfNeeded()
             }
-            panel.onKeyEvent = { [weak self, weak canvas] event in
+            panel.onKeyEvent = { [weak canvas] event in
                 guard let canvas else { return false }
-                return self?.handleKeyEvent(event, from: canvas) ?? false
+                return activeSession()?.handleKeyEvent(event, from: canvas) ?? false
             }
             panel.contentView = canvas
             panel.makeFirstResponder(canvas)
@@ -236,6 +266,7 @@ import Carbon
 
     func restoreKeyboardFocusIfNeeded() {
         guard presentsWindows, isActive, isReadyForInput, savePanel == nil else { return }
+        if let updatePanel { updatePanel.makeKeyAndOrderFront(nil); return }
         let panel = selectedCanvas?.window ?? panels.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? panels.first
         panel?.makeKey()
         if let canvas = panel?.contentView as? CaptureCanvas { panel?.makeFirstResponder(canvas) }
@@ -297,6 +328,8 @@ import Carbon
         if let keyUpMonitor { NSEvent.removeMonitor(keyUpMonitor); self.keyUpMonitor = nil }
         sessionID = nil
         isReadyForInput = false
+        updatePanel?.close()
+        updatePanel = nil
         selectedCanvas = nil
         heldCompletionKeys.removeAll()
         pendingCopyCompletion = nil
@@ -373,6 +406,26 @@ import Carbon
 
     private func setExportBusy(_ busy: Bool) {
         panels.forEach { ($0.contentView as? CaptureCanvas)?.setExportBusy(busy) }
+    }
+
+    private func showUpdates(over parent: CapturePanel) {
+        guard let session = sessionID, parent.contentView === selectedCanvas, isReadyForInput,
+              updatePanel == nil, savePanel == nil, exportTask == nil, pendingCopyCompletion == nil,
+              let makeUpdatePanel else { return }
+        let panel = makeUpdatePanel { [weak self] in
+            guard let self, self.sessionID == session else { return }
+            self.updatePanel = nil
+            self.panels.forEach { $0.editorDialog = nil }
+            self.restoreKeyboardFocusIfNeeded()
+        }
+        updatePanel = panel
+        panels.forEach { $0.editorDialog = panel }
+        panel.level = NSWindow.Level(rawValue: parent.level.rawValue + 1)
+        panel.setFrameOrigin(NSPoint(x: parent.frame.midX - panel.frame.width / 2,
+                                     y: parent.frame.midY - panel.frame.height / 2))
+        parent.addChildWindow(panel, ordered: .above)
+        NSCursor.arrow.set()
+        if presentsWindows { panel.makeKeyAndOrderFront(nil) }
     }
 
     private func save(_ bitmap: NSBitmapImageRep) {

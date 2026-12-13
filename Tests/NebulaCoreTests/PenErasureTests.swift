@@ -3,6 +3,19 @@ import AppKit
 import Testing
 @testable import NebulaCore
 
+@Test func eraseBoundsIncludeDotsAndTangentContacts() {
+    let crop = CGRect(x: 0, y: 0, width: 300, height: 300)
+    let sweep = PenErasure(points: [CGPoint(x: 50, y: 100)], radius: 7, clip: crop)
+    let dot = Annotation(tool: .pen, points: [CGPoint(x: 50, y: 109)], lineWidth: 4)
+    #expect(sweep.intersects(dot))
+    for y: CGFloat in [91, 109, 109.01] {
+        let stroke = Annotation(tool: .pen, points: [CGPoint(x: 10, y: y), CGPoint(x: 110, y: y)], lineWidth: 4)
+        #expect(sweep.intersects(stroke) == (y <= 109))
+    }
+    #expect(!PenErasure(points: []).intersects(dot))
+    #expect(!PenErasure(points: [dot.points[0]], clip: crop.offsetBy(dx: 500, dy: 0)).intersects(dot))
+}
+
 @Test func eraserSweepFindsCrossingsAndMovesWithTheStroke() {
     var pen = Annotation(tool: .pen, points: [CGPoint(x: 20, y: 100), CGPoint(x: 180, y: 100)])
     let mask = PenErasure(points: [CGPoint(x: 100, y: 20), CGPoint(x: 100, y: 180)])

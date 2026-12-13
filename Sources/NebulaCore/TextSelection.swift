@@ -42,8 +42,20 @@ public struct RecognizedTextDocument: Equatable, Sendable {
         return TextPosition(line: 0, offset: 0)...TextPosition(line: lines.count - 1, offset: last.characters.count)
     }
     public func position(at point: CGPoint, nearest: Bool = false) -> TextPosition? {
-        let candidates = lines.indices.filter { nearest || lines[$0].bounds.insetBy(dx: -8, dy: -6).contains(point) }
-        guard let index = candidates.min(by: { distance(point, to: lines[$0].bounds) < distance(point, to: lines[$1].bounds) }) else { return nil }
+        // Hit testing runs for every drag event. Keep the closest line without
+        // allocating a candidate list or measuring the current best repeatedly.
+        var closest: Int?
+        var best = CGFloat.infinity
+        for (index, line) in lines.enumerated() {
+            guard nearest || line.bounds.insetBy(dx: -8, dy: -6).contains(point) else { continue }
+            let d = distance(point, to: line.bounds)
+            if d < best {
+                closest = index
+                best = d
+                if d == 0 { break }
+            }
+        }
+        guard let index = closest else { return nil }
         let line = lines[index]
         let offset = line.characterBounds.firstIndex { point.x < $0.midX } ?? line.characterBounds.count
         return TextPosition(line: index, offset: offset)

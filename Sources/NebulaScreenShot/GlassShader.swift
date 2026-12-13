@@ -1,89 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Optical functions below are adapted under MIT from Liquid Glass Engineering
-// (Rokas Rudzianskas) and Glass HQ. See THIRD_PARTY_NOTICES.md.
+// (Rokas Rudzianskas), Glass HQ and Liquid Glass UI (Bilal Abdullah Gürşen).
+// See THIRD_PARTY_NOTICES.md for the source and license of each adaptation.
 enum GlassShader {
     static let source = #"""
-// Liquid Glass Engineering: the optical model in Metal Shading Language.
-//
-// A line-by-line translation of spec/shaders/liquid-glass.glsl (itself a port
-// of spec/reference.mjs). Keep the three in sync; the unit tests evaluate these
-// functions on the GPU against spec/vectors.json.
-//
-// Units: points. `pixel` is one device pixel in points (1 / scale).
-// Colors: sRGB gamma-encoded. "premul" means premultiplied alpha.
-
-#ifndef LIQUID_GLASS_CORE_H
-#define LIQUID_GLASS_CORE_H
-
+// Units are points, y down. Source colors are sRGB and output is premultiplied.
 #include <metal_stdlib>
 using namespace metal;
 
-constant float LG_BEVEL = 20.0;
-constant float LG_CONTINUOUS_EXTENT = 1.528;
-constant float LG_CONTINUOUS_EXPONENT = 3.26;
 constant float3 LG_LUMA = float3(0.213, 0.715, 0.072);
-
 inline float lgSat(float x) { return clamp(x, 0.0, 1.0); }
 
-// ---------------------------------------------------------------------------
-// Shape
-
-// Corner extent and superellipse exponent. A negative radius means capsule.
-inline float2 lgShapeParams(float2 size, float radius) {
-    float halfMin = max(0.0, min(size.x, size.y) * 0.5);
-    if (radius < 0.0) return float2(halfMin, 2.0);
-    float raw = LG_CONTINUOUS_EXTENT * radius;
-    float extent = min(raw, halfMin);
-    float t = halfMin > 0.0 ? smoothstep(0.75, 1.0, raw / halfMin) : 1.0;
-    return float2(extent, mix(LG_CONTINUOUS_EXPONENT, 2.0, t));
-}
-
-// Signed distance (negative inside) and outward normal at p, measured from
-// the shape center with y down. Returns float3(distance, normal.x, normal.y).
-inline float3 lgShapeField(float2 p, float2 size, float2 shape) {
-    float e = shape.x;
-    float n = shape.y;
-    float2 s = float2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
-    float2 q = abs(p) - (size * 0.5 - e);
-    if (q.x > 0.0 && q.y > 0.0) {
-        // Normalize by the larger component so pow() never overflows.
-        float k = max(q.x, q.y);
-        float2 u = q / k;
-        float m = k * pow(pow(u.x, n) + pow(u.y, n), 1.0 / n);
-        if (m < 1e-6) return float3(-e, s * 0.70710678);
-        float2 g = pow(q / m, float2(n - 1.0));
-        float gl = length(g);
-        return float3((m - e) / gl, s * g / gl);
-    }
-    if (q.x > q.y) return float3(q.x - e, s.x, 0.0);
-    return float3(q.y - e, 0.0, s.y);
-}
-
-// ---------------------------------------------------------------------------
-// Refraction
-
-inline float lgEdgeProfile(float distance) {
-    float depth = lgSat(-distance / LG_BEVEL);
-    return 1.0 - lgSat(sqrt((2.0 - depth) * depth));
-}
-
-// Offset from the pixel to the backdrop point it shows.
-inline float2 lgRefractionOffset(float3 field, float refraction) {
-    return -field.yz * lgEdgeProfile(field.x) * refraction;
-}
-
-inline float lgCoverage(float distance, float pixel) {
-    return lgSat(0.5 - distance / pixel);
-}
-
-// ---------------------------------------------------------------------------
-// Color
-
-inline float3 lgSaturate(float3 c, float s) {
-    return clamp(float3(
-        (0.213 + 0.787 * s) * c.r + (0.715 - 0.715 * s) * c.g + (0.072 - 0.072 * s) * c.b,
-        (0.213 - 0.213 * s) * c.r + (0.715 + 0.285 * s) * c.g + (0.072 - 0.072 * s) * c.b,
-        (0.213 - 0.213 * s) * c.r + (0.715 - 0.715 * s) * c.g + (0.072 + 0.928 * s) * c.b), 0.0, 1.0);
+// Circular rounded rectangle, with the normal and distance evaluated together.
+// The bevel ends before the normal can flip at a corner's medial axis.
+inline float3 glassField(float2 p, float2 size, float radius) {
+    float2 q = abs(p) - (size * 0.5 - radius);
+    float2 arc = max(q, 0.0);
+    float r = length(arc);
+    float2 n = r > 0.0001 ? arc / r : (q.x > q.y ? float2(1, 0) : float2(0, 1));
+    return float3(r + min(max(q.x, q.y), 0.0) - radius, n * sign(p));
 }
 
 inline float3 lgClearTone(float3 v, float dark, float nested) {
@@ -96,100 +31,6 @@ inline float3 lgClearTone(float3 v, float dark, float nested) {
     float3 layerLight = dark * nested * 0.08 * inv;
     return clamp((1.0 - weight) * tone + weight * veil + layerLight, 0.0, 1.0);
 }
-
-inline float3 lgRegularTone(float3 v, float dark) {
-    float3 abq = mix(float3(0.36, 0.67, -0.1113), float3(0.105, 0.83, -0.2091), dark);
-    float weight = mix(0.8, 0.9, dark);
-    float3 toned = clamp(weight * (abq.x + abq.y * v + abq.z * v * v) + (1.0 - weight) * v, 0.0, 1.0);
-    return lgSaturate(toned, mix(1.1031, 1.0648, dark));
-}
-
-// material: 0 = clear, 1 = regular.
-inline float3 lgMaterialColor(float3 c, float material, float dark, float nested) {
-    return material > 0.5 ? lgRegularTone(c, dark) : lgClearTone(c, dark, nested);
-}
-
-inline float3 lgTintColor(float3 c, float3 tint, float material) {
-    float body = material > 0.5 ? 0.78 : 0.68;
-    return clamp(tint * (body + (1.0 - body) * dot(c, LG_LUMA)), 0.0, 1.0);
-}
-
-// Regular glass: `frost` is the backdrop blurred with sigma 7.33, `fill` with
-// sigma 23 (light) or 21.8 (dark).
-inline float3 lgFrostColor(float3 frost, float3 fill, float dark) {
-    float3 blended = dark > 0.5 ? min(frost, fill) : max(frost, fill);
-    float opacity = mix(0.34, 0.65, dark);
-    return opacity * blended + (1.0 - opacity) * frost;
-}
-
-// Menu panels mix their glass toward a solid backing so text always reads:
-// #F5F5F7 light, #1C1C1E dark. amount is 0.6 on menu panels (times the open
-// progress of the menu), 0 elsewhere.
-inline float3 lgLegibility(float3 c, float dark, float amount) {
-    float3 backing = mix(float3(0.960784, 0.960784, 0.968627), float3(0.109804, 0.109804, 0.117647), dark);
-    return mix(c, backing, amount);
-}
-
-// ---------------------------------------------------------------------------
-// Rim light (premul). tintOn: 0 or 1.
-
-inline float4 lgRimOverlay(float3 field, float dark, float pixel, float3 tint, float tintOn) {
-    float d = field.x;
-    float2 n = field.yz;
-    float aa = max(pixel, 1e-6);
-    float cover = lgSat(0.5 - d / aa);
-    const float spread = 1.08;
-    float directional = pow(lgSat((abs(n.y) - cos(spread)) / (1.0 - cos(spread))), 1.25);
-    float diffuseDir = pow(lgSat((abs(n.y) - cos(spread * 0.65)) / (1.0 - cos(spread * 0.65))), 1.25);
-    float stroke = lgSat((d + 0.9) / aa + 0.5) * lgSat(0.5 - d / aa);
-    float specular = directional * stroke;
-    specular = specular / (1.0 + 0.5 * (1.0 - specular));
-    float inner = 1.0 - lgSat(-d / 4.5);
-    float diffuse = diffuseDir * 0.18 * inner * inner * cover;
-    float highlight = lgSat(specular * mix(1.0, 0.82, dark) + diffuse * mix(1.0, 0.4, dark));
-    float adjusted = d - 0.5;
-    float falloff = 1.0 - lgSat(-adjusted / 0.5);
-    float ramp = mix(falloff > 0.0 ? 1.0 : 0.0, falloff, 0.75);
-    float outline = ramp * lgSat((adjusted + 0.5) / aa + 0.5) * lgSat(-adjusted / aa + 0.5);
-    const float sideSpread = 0.98;
-    float2 w = clamp((float2(n.x, -n.x) - cos(sideSpread)) / (1.0 - cos(sideSpread)), 0.0, 1.0) * outline;
-    float2 shaded = w / (1.0 + 0.4 * (1.0 - w));
-    float shade = (shaded.x + shaded.y) * mix(0.48, 0.6, dark);
-    float alpha = highlight + shade * (1.0 - highlight);
-    float3 light = tintOn > 0.5 ? highlight * (0.45 + 0.55 * tint) : float3(mix(1.0, 0.82, dark) * highlight);
-    return float4(light, alpha);
-}
-
-// ---------------------------------------------------------------------------
-// Composite
-
-// src: refracted backdrop at p + lgRefractionOffset (unpremul; regular glass
-// passes lgFrostColor). base: unrefracted backdrop at p (premul).
-inline float4 lgCompose(float4 src, float4 base, float3 field, float material, float dark, float nested,
-                        float3 tint, float tintOn, float pixel, float legibility) {
-    float3 rgb = lgMaterialColor(src.rgb, material, dark, nested);
-    float a = src.a;
-    if (tintOn > 0.5) {
-        float body = material > 0.5 ? 0.78 : 0.68;
-        rgb = lgTintColor(rgb, tint, material);
-        a = body + (1.0 - body) * a;
-    }
-    rgb = lgLegibility(rgb, dark, legibility);
-    float ga = a * lgCoverage(field.x, pixel);
-    float4 result = float4(rgb * ga, ga) + base * (1.0 - ga);
-    float4 rim = lgRimOverlay(field, dark, pixel, tint, tintOn);
-    return rim + result * (1.0 - rim.a);
-}
-
-// Pointer glow for interactive glass, premul white. Paint after lgCompose,
-// clipped to coverage. glowAmount is the glow spring value (0..1).
-inline float4 lgGlow(float2 p, float2 center, float radius, float dark, float glowAmount, float cover) {
-    float alpha = mix(0.3, 0.16, dark) * glowAmount * (1.0 - lgSat(length(p - center) / radius)) * cover;
-    return float4(float3(alpha), alpha);
-}
-
-#endif
-
 
 struct NebulaGlassUniforms {
     float4 viewport; // size in points, backing scale, shade opacity
@@ -220,6 +61,26 @@ inline float3 nebulaBackdrop(texture2d<float> image, float2 p,
     return rgb * (1.0 - u.viewport.w * outside);
 }
 
+// The bevel reads a tighter patch than the face. Bias the red/blue weights
+// of the same nine samples along the normal for slight edge dispersion, so
+// monochrome pixels stay neutral and the center never gets a color fringe.
+inline float3 frostedGlass(texture2d<float> image, float2 q, float2 n, float bend,
+                           constant NebulaGlassUniforms &u) {
+    float blur = mix(2.35, 0.9, bend);
+    // Keep the blur grid fixed across the face. Rotating a sparse kernel
+    // with the corner normal would show a seam where it meets the face.
+    float2 a = float2(blur, 0), b = float2(0, blur);
+    float3 right = nebulaBackdrop(image, q + a, u) * 0.12
+                + (nebulaBackdrop(image, q + a + b, u) + nebulaBackdrop(image, q + a - b, u)) * 0.08;
+    float3 left = nebulaBackdrop(image, q - a, u) * 0.12
+               + (nebulaBackdrop(image, q - a + b, u) + nebulaBackdrop(image, q - a - b, u)) * 0.08;
+    float3 bottom = nebulaBackdrop(image, q + b, u);
+    float3 top = nebulaBackdrop(image, q - b, u);
+    float3 middle = nebulaBackdrop(image, q, u) * 0.20 + (bottom + top) * 0.12;
+    float3 gradient = (right - left) * n.x + (bottom - top) * (0.28 * n.y);
+    return middle + right + left + gradient * float3(0.32, 0.0, -0.32) * bend;
+}
+
 fragment float4 nebulaGlassFragment(NebulaGlassVertex v [[stage_in]],
                                     texture2d<float> image [[texture(0)]],
                                     constant NebulaGlassUniforms &u [[buffer(0)]]) {
@@ -228,43 +89,65 @@ fragment float4 nebulaGlassFragment(NebulaGlassVertex v [[stage_in]],
     float4 rect = inRow ? u.row : u.hint;
     float radius = inRow ? u.radii.x : u.radii.y;
     float2 size = rect.zw;
-    // Keep Nebula's existing circular corner silhouette, including its CPU
-    // fallback; material readiness must not resize the visible controls.
-    float3 field = lgShapeField(p - rect.xy - size * 0.5, size,
-                               float2(min(radius, min(size.x, size.y) * 0.5), 2.0));
+    float2 local = p - rect.xy - size * 0.5;
+    radius = min(radius, min(size.x, size.y) * 0.5);
+    float3 field = glassField(local, size, radius);
     float pixel = 1.0 / u.viewport.z;
-    float cover = lgCoverage(field.x, pixel);
+    float cover = lgSat(0.5 - field.x / pixel);
     if (cover <= 0.0) return float4(0);
 
-    // Scale the upstream convex bevel to these compact 40/24 pt controls.
-    // Keep the refraction localized, without a time-varying wobble.
-    float bevel = min(12.0, min(size.x, size.y) * 0.32);
-    float depth = lgSat(-field.x / bevel);
-    float edge = 1.0 - sqrt((2.0 - depth) * depth);
-    float strength = min(18.0, min(size.x, size.y) * 0.45) * u.radii.w;
-    float2 q = u.canvas.xy + p - field.yz * edge * strength;
+    // Scale the convex lens to each row. All optics stay inside its silhouette.
+    float2 n = field.yz;
+    float d = max(0.0, -field.x);
+    float bevel = max(pixel, min(radius, size.y * 0.36));
+    float x = lgSat(d / bevel);
+    float bend = 1.0 - sqrt(x * (2.0 - x));
+    float2 at = u.canvas.xy + p;
+    float2 q = at - n * (bend * bevel * 1.38 * u.radii.w);
+    float3 src = frostedGlass(image, q, n, bend * lgSat(u.radii.w), u);
 
-    // Small fixed kernel keeps background detail soft without a full-screen
-    // Gaussian pass. Text and icons are drawn separately above the glass.
-    const float blur = 1.35;
-    float3 src = nebulaBackdrop(image, q, u) * 0.20;
-    src += (nebulaBackdrop(image, q + float2(blur, 0), u)
-          + nebulaBackdrop(image, q - float2(blur, 0), u)
-          + nebulaBackdrop(image, q + float2(0, blur), u)
-          + nebulaBackdrop(image, q - float2(0, blur), u)) * 0.12;
-    src += (nebulaBackdrop(image, q + float2(blur, blur), u)
-          + nebulaBackdrop(image, q + float2(-blur, blur), u)
-          + nebulaBackdrop(image, q + float2(blur, -blur), u)
-          + nebulaBackdrop(image, q - float2(blur, blur), u)) * 0.08;
+    // Charcoal tint with a soft shoulder on bright windows, even when the
+    // toolbar has to sit inside an undimmed crop. Open up the curved rim.
+    float3 tone = lgClearTone(src, 1.0, 0.0);
+    float lum = dot(tone, LG_LUMA);
+    float transmission = 0.46 / (1.0 + 0.94 * lum);
+    float3 glass = float3(0.027, 0.030, 0.038)
+                 + (lum + (tone - lum) * 1.34) * (transmission + 0.25 * bend);
 
-    float3 rgb = lgClearTone(src, 1.0, 0.0);
-    // Stable charcoal backing, with more transmission at the optical edge.
-    rgb = mix(rgb, float3(0.055, 0.058, 0.065), mix(0.58, 0.38, edge));
-    float4 result = float4(rgb * cover, cover);
-    float4 rim = lgRimOverlay(field, 1.0, pixel, float3(1), 0.0);
-    // Keep the contour inside the surface: do not create an outer white stroke.
-    rim *= cover;
-    return rim + result * (1.0 - rim.a);
+    // Liquid Glass UI's curved height profile, with an analytic normal.
+    // A broad soft reflection sits behind a fine, directional specular line.
+    // Use a diagonal key and a weaker counter-light so both ends have depth.
+    float t = pow(x, 1.0 / 1.4);
+    float height = sqrt(t * (2.0 - t));
+    float slope = 0.74 * (1.0 - t) * t / max(x * height, 0.0001);
+    float facing = x > 0.0 ? rsqrt(1.0 + slope * slope) : 0.0;
+    float fresnel = pow(1.0 - facing, 3.0);
+    float key = dot(n, float2(-0.78, -0.62578));
+    float shine = key * key * (key > 0.0 ? 1.0 : 0.76);
+    float side = n.x * n.x;
+    float line = 1.0 - smoothstep(0.18, 1.24 + 0.22 * pixel, d);
+    float along = local.x / max(size.x * 0.5, 1.0);
+    float pool = 0.5 + 0.5 * along * n.y;
+    float intensity = 0.62 + 0.38 * pool;
+    float channel = (x - 0.39) / 0.23;
+    glass *= 1.0 - 0.24 * exp(-channel * channel);
+    float3 light = mix(float3(1.0, 0.956, 0.91), float3(0.94, 0.975, 1.0), 0.5 - 0.5 * n.y);
+    float reflection = (0.038 + 0.15 * shine + 0.24 * side) * (1.0 - height);
+    reflection += (0.055 + 0.56 * shine + 0.055 * side) * line * intensity + 0.09 * fresnel;
+    // A narrow reflection of nearby colors rolls around both ends. It uses
+    // the frozen backdrop, never toolbar content, and vanishes on a flat field.
+    if (x < 0.65) {
+        float reach = 1.0 - smoothstep(0.0, 0.65, x);
+        float2 look = at + n * (d + reach * bevel * 1.25);
+        float2 tangent = float2(-n.y, n.x) * 2.5;
+        float3 seen = 0.5 * nebulaBackdrop(image, look, u)
+                    + 0.25 * (nebulaBackdrop(image, look + tangent, u)
+                            + nebulaBackdrop(image, look - tangent, u));
+        glass += (seen - src) * (0.26 * reach * (0.4 + 0.6 * side));
+    }
+    glass += light * reflection;
+    glass += float3(1.0, 0.92, 0.84) * (0.044 * max(n.y, 0.0) * bend);
+    return float4(saturate(glass) * cover, cover);
 }
 """#
 }

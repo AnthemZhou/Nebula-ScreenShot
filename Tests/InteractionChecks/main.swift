@@ -661,6 +661,24 @@ enum HarnessError: Error, CustomStringConvertible {
         // Inspect the real two-column menu rows, including native radio artwork.
         let previewMenu = toolbar.optionsMenu()
         let rows = previewMenu.items.compactMap(\.submenu).flatMap(\.items).compactMap(\.view)
+        try check(rows.count == PenMode.allCases.count, "Each pen mode has a menu row")
+        let longestTitle = PenMode.allCases.map {
+            $0.title.size(withAttributes: [.font: NSFont.menuFont(ofSize: 13)]).width
+        }.max()!
+        let columnX = rows[0].subviews[1].frame.minX
+        for row in rows {
+            let title = row.subviews[0], radio = row.subviews[1]
+            let gap = columnX - title.frame.minX - longestTitle
+            try check(title.frame.width >= longestTitle && title.frame.maxX < radio.frame.minX && (10...16).contains(gap),
+                      "Keep the default control close to the longest localized title without clipping it")
+            try check(radio.frame.minX == columnX && (6...14).contains(row.bounds.maxX - radio.frame.maxX),
+                      "Align default controls and keep the menu compact")
+            let originalSize = row.frame.size
+            row.setFrameSize(NSSize(width: originalSize.width + 80, height: originalSize.height))
+            row.layoutSubtreeIfNeeded()
+            try check(radio.frame.minX == columnX, "A wider native menu must not pull the radio away from the title")
+            row.setFrameSize(originalSize)
+        }
         let width = rows.map { $0.frame.width }.max()!
         let panel = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 64))
         panel.wantsLayer = true; panel.layer?.backgroundColor = NSColor(white: 0.16, alpha: 1).cgColor
@@ -674,16 +692,16 @@ enum HarnessError: Error, CustomStringConvertible {
         graphics.cgContext.translateBy(x: 0, y: 128); graphics.cgContext.scaleBy(x: 2, y: -2)
         NSGraphicsContext.current = NSGraphicsContext(cgContext: graphics.cgContext, flipped: true)
         NSColor(white: 0.16, alpha: 1).setFill(); NSRect(x: 0, y: 0, width: width, height: 64).fill()
-        for (index, row) in rows.enumerated() {
-            print("MENU ROW: frame=\(row.frame) bounds=\(row.bounds) children=\(row.subviews.map { $0.frame })")
-            try check(row.subviews[0].frame.maxX < row.subviews[1].frame.minX, "Mode title and default radio must never overlap")
-            graphics.cgContext.saveGState(); graphics.cgContext.translateBy(x: 0, y: CGFloat(index * 32))
-            row.draw(row.bounds)
-            for child in row.subviews {
-                graphics.cgContext.saveGState(); graphics.cgContext.translateBy(x: child.frame.minX, y: child.frame.minY)
-                child.draw(child.bounds); graphics.cgContext.restoreGState()
+        panel.effectiveAppearance.performAsCurrentDrawingAppearance {
+            for (index, row) in rows.enumerated() {
+                graphics.cgContext.saveGState(); graphics.cgContext.translateBy(x: 0, y: CGFloat(index * 32))
+                row.draw(row.bounds)
+                for child in row.subviews {
+                    graphics.cgContext.saveGState(); graphics.cgContext.translateBy(x: child.frame.minX, y: child.frame.minY)
+                    child.draw(child.bounds); graphics.cgContext.restoreGState()
+                }
+                graphics.cgContext.restoreGState()
             }
-            graphics.cgContext.restoreGState()
         }
         NSGraphicsContext.restoreGraphicsState()
         try bitmap.representation(using: .png, properties: [:])!.write(to: outputURL)
@@ -885,6 +903,34 @@ enum HarnessError: Error, CustomStringConvertible {
                   "Replacement must retain the toolbar and capture input barrier")
         canvas.resetSelection()
         print("PASS: shaded clicks/jitter preserve crop and annotations; only a new drag replaces it")
+    }
+
+    func runToolbarCoverageChecks() throws {
+        canvas.resetSelection()
+        try drag(from: CGPoint(x: 10, y: 10), to: CGPoint(x: 890, y: 630))
+        let toolbar = canvas.subviews.compactMap { $0 as? AnnotationToolbar }.first!
+        toolbar.layoutSubtreeIfNeeded()
+        let surfaces = toolbar.subviews.sorted { $0.frame.minY < $1.frame.minY }
+        let row = surfaces[0].frame, hint = surfaces[1].frame
+        func target(_ p: CGPoint) -> NSView? {
+            canvas.hitTest(toolbar.convert(p, to: canvas.superview))
+        }
+        for point in [CGPoint(x: 20, y: hint.midY), CGPoint(x: row.maxX - 20, y: hint.midY),
+                      CGPoint(x: row.midX, y: (row.maxY + hint.minY) / 2)] {
+            try check(target(point) === canvas, "Transparent gaps must pass input through to the editor")
+            try check(canvas.pointerCursor(at: toolbar.convert(point, to: canvas)) != NSCursor.arrow,
+                      "A transparent gap must retain the drawing cursor")
+        }
+        try check(target(CGPoint(x: hint.midX, y: hint.midY)) !== canvas &&
+                  target(CGPoint(x: 4, y: row.midY)) !== canvas, "Visible glass must still shield the canvas")
+        for x: CGFloat in [20, 660] {
+            canvas.resetSelection()
+            try drag(from: CGPoint(x: x, y: 20), to: CGPoint(x: x + 220, y: 620))
+            try check(canvas.bounds.contains(toolbar.frame) && !canvas.selection!.intersects(toolbar.frame),
+                      "A tall narrow crop should keep controls beside it when there is space")
+        }
+        canvas.resetSelection()
+        print("PASS: toolbar gaps pass clicks through, glass blocks them and tall crops use free side space")
     }
 
     func runSelectionAdjustmentChecks() throws {
@@ -1470,6 +1516,15 @@ enum HarnessError: Error, CustomStringConvertible {
         let menu = toolbar.optionsMenu()
         try check(!menu.items.contains { $0.title == "重新选择区域" || $0.title == "清空标注" },
                   "Reselect and clear menu options must be removed")
+        var requests = 0
+        let cropBeforeCheck = canvas.selection
+        canvas.onCheckForUpdates = { requests += 1 }
+        guard let update = menu.items.last, update.title == "检查更新…", let action = update.action else {
+            throw HarnessError.failed("Missing update action in the sliders menu")
+        }
+        try check(update.image != nil && NSApp.sendAction(action, to: update.target, from: update),
+                  "The update item needs an icon and a working action")
+        try check(requests == 1 && canvas.selection == cropBeforeCheck, "Checking must leave the crop intact")
         print("PASS: compact icon toolbar, Return hint, consolidated shapes and removed secondary actions")
     }
 
@@ -1531,6 +1586,7 @@ enum HarnessError: Error, CustomStringConvertible {
                   "English menus/tooltips must contain no Chinese text")
         try check(text.contains { $0.contains("Right-drag an arrow") }, "English gesture help must match arrow behavior")
         try check(text.contains("Ellipse") && text.contains("Line") && text.contains("Arrow"), "English shape menu")
+        try check(text.contains("Check for Updates…"), "English update menu")
         print("PASS: English system preference localizes editor, tooltips, shapes, widths and Return hint")
     }
 
@@ -1891,6 +1947,7 @@ MainActor.assumeIsolated {
         let selection = try CanvasHarness()
         try selection.runSelectionReleaseChecks()
         try selection.runShadedClickChecks()
+        try selection.runToolbarCoverageChecks()
         try selection.runSelectionAdjustmentChecks()
         let glow = try CanvasHarness()
         try glow.runSelectionGlowChecks(outputURL: URL(fileURLWithPath: CommandLine.arguments[1])

@@ -16,6 +16,7 @@ import NebulaCore
     private(set) var document: RecognizedTextDocument?
     private(set) var range: ClosedRange<TextPosition>?
     var onChange: (() -> Void)?
+    var onRangeChange: (() -> Void)?
     var onSelectionBegan: (() -> Void)?
     var selectedText: String { document?.text(in: range) ?? "" }
     var highlights: [CGRect] { document?.highlights(in: range) ?? [] }
@@ -62,18 +63,21 @@ import NebulaCore
         }
         onChange?()
     }
+    private func setRange(_ selection: ClosedRange<TextPosition>?) {
+        guard range != selection else { return }
+        range = selection
+        onRangeChange?()
+    }
     func begin(at point: CGPoint, wholeLine: Bool = false) {
         guard let document else { return }
         onSelectionBegan?()
-        anchor = document.position(at: point)
-        if wholeLine { range = document.lineRange(at: point); anchor = nil }
-        else { range = anchor.map { $0...$0 } }
-        onChange?()
+        anchor = wholeLine ? nil : document.position(at: point)
+        setRange(wholeLine ? document.lineRange(at: point) : anchor.map { $0...$0 })
     }
     func drag(to point: CGPoint) {
         guard let anchor, let end = document?.position(at: point, nearest: true) else { return }
-        range = min(anchor, end)...max(anchor, end); onChange?()
+        setRange(min(anchor, end)...max(anchor, end))
     }
     func end() { anchor = nil }
-    func selectAll() { onSelectionBegan?(); range = document?.fullRange; onChange?() }
+    func selectAll() { onSelectionBegan?(); setRange(document?.fullRange) }
 }

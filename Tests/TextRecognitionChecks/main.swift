@@ -51,6 +51,22 @@ func check(_ value: @autoclosure () -> Bool, _ message: String) throws {
     try check(selection.isRecognizing && selection.document == nil, "Old OCR must not populate a new crop")
     pending.requests[1].resume(returning: document)
     try await waitFor { selection.document != nil }
+    let line = document.lines[0]
+    let start = CGPoint(x: line.bounds.minX, y: line.bounds.midY)
+    let end = CGPoint(x: line.bounds.maxX, y: line.bounds.midY)
+    selection.begin(at: start)
+    selection.drag(to: end)
+    var repeated = 0
+    var repaints = 0
+    selection.onChange = { repeated += 1 }
+    selection.onRangeChange = { repaints += 1 }
+    for _ in 0..<100 { selection.drag(to: end) }
+    try check(repeated == 0 && repaints == 0, "Dragging within the same character must not refresh the editor")
+    selection.drag(to: start)
+    try check(repeated == 0 && repaints == 1, "A changed selection must only invalidate the highlight layer once")
+    selection.onChange = nil
+    selection.onRangeChange = nil
+    selection.end()
     selection.selectAll()
     try check(selection.selectedText == document.text(in: document.fullRange), "Select all retains line breaks")
     selection.setEnabled(false); selection.setEnabled(true)

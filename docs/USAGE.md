@@ -4,13 +4,13 @@
 
 ## 安装
 
-1. 从[发行页](https://github.com/AnthemZhou/Nebula-ScreenShot/releases/latest)下载 **`Nebula-ScreenShot-1.1.10-universal.zip`**。同一个安装包适用于 Apple Silicon 和 Intel，无需选择架构；GitHub 的 `Source code` 是源码，不是应用安装包。
+1. 从[发行页](https://github.com/AnthemZhou/Nebula-ScreenShot/releases/latest)下载 **`Nebula-ScreenShot-1.2.0-universal.zip`**。同一个安装包适用于 Apple Silicon 和 Intel，无需选择架构；GitHub 的 `Source code` 是源码，不是应用安装包。
 2. 双击 ZIP 解压，将 **Nebula ScreenShot.app** 拖入「应用程序」文件夹，再从那里打开。也可以安装到用户自己的 `~/Applications`，后续更新请沿用同一位置。
 3. 在屏幕顶部菜单栏找到 Nebula 的取景框图标。应用常驻菜单栏；关闭「关于」窗口不会退出应用。
 
 **首次打开被 macOS 阻止？** 当前下载包尚未经过 Apple Developer ID 签名与公证。确认文件来自本仓库的 Release 后，先尝试打开一次，再到 **系统设置 → 隐私与安全性 → 仍要打开**，按系统提示确认。详见 [Apple 的打开说明](https://support.apple.com/zh-cn/102445)。
 
-需要核对下载文件时，可使用发行页附带的 [SHA-256 校验文件](https://github.com/AnthemZhou/Nebula-ScreenShot/releases/download/v1.1.10/Nebula-ScreenShot-1.1.10-universal.zip.sha256)。
+需要核对下载文件时，可使用发行页附带的 [SHA-256 校验文件](https://github.com/AnthemZhou/Nebula-ScreenShot/releases/download/v1.2.0/Nebula-ScreenShot-1.2.0-universal.zip.sha256)。
 
 ## 登录时启动
 
@@ -71,7 +71,7 @@ Nebula 只捕获屏幕画面，不录制音频。想先熟悉标注，可选择�
 
 ### 画笔模式
 
-v1.1.10 提供两种可切换的画笔模式：
+可在两种画笔模式之间切换。
 
 - **平滑手绘 · 拖拽圆（初始默认）**：选择画笔（P）后按住左键拖动小圆，牵引笔尖过滤手部抖动。松手保留平滑后的笔迹，不会突然延伸到鼠标位置。图标显示曲线与牵引圆。
 - **钢笔 · 贝塞尔曲线**：再次点击或长按画笔按钮，或在滑杆菜单 → **画笔模式** 中切换；图标变为钢笔尖。使用小钢笔光标单击落点，按住左键拖动新点拉出方向手柄；准备下一点时显示淡虚线预览。靠近已有节点或手柄时高亮并变为空心箭头，按住左键可调整。绘制中点击起点可闭合（松开鼠标后生效），拖动起点只调整位置；可闭合时光标带小圆，并预览闭合段。
@@ -153,9 +153,17 @@ v1.1.10 提供两种可切换的画笔模式：
 
 若系统列表仍未更新，可在该权限页面点「＋」，选择安装在「应用程序」或 `~/Applications` 中的 **Nebula ScreenShot.app**，再按系统提示重新打开。
 
+### 如何更新
+
+从 v1.1.10 或更早的正式版升级，请先按[安装步骤](#安装)下载 v1.2.0 并替换旧版。
+
+从 v1.2.0 起，拖出选区后，在截图工具栏点击**滑杆 → 检查更新…**。Nebula 只在你主动检查时查询 GitHub 最新正式版，不会上传截图或识别出的文字。点击**返回截图**或按 **Esc** 可继续编辑当前选区。
+
+若有新版，可选**更新并重新启动**。安装成功后当前截图会关闭，请提前保存。应用会校验下载包的 SHA-256、应用身份、版本和代码签名，在原位置替换应用。如果无法写入安装目录，可退出后从[发行页](https://github.com/AnthemZhou/Nebula-ScreenShot/releases/latest)手动安装到 `~/Applications`。
+
 ### 更新后是否需要重新授权
 
-当前发行包采用临时签名，更新后 **可能需要重新允许屏幕录制**。升级时先退出旧版，再用新版覆盖原安装位置；不要同时运行下载目录和应用目录中的两份应用。遇到授权循环，可按上一项重新授权。
+当前发行包采用临时签名，更新后 **可能需要重新允许屏幕录制**。手动升级时请先退出旧版，再覆盖原安装位置，避免同时运行两份应用。
 
 ### 复制后找不到图片文件
 
@@ -167,9 +175,11 @@ v1.1.10 提供两种可切换的画笔模式：
 
 ## English
 
-Requires macOS 14 or later. [Download v1.1.10](https://github.com/AnthemZhou/Nebula-ScreenShot/releases/download/v1.1.10/Nebula-ScreenShot-1.1.10-universal.zip), unzip, move **Nebula ScreenShot.app** to Applications, and open it. The Universal app supports Apple Silicon and Intel. This release is ad-hoc signed and not notarized; if macOS blocks it, follow [Apple’s opening instructions](https://support.apple.com/102445) after verifying its source.
+Requires macOS 14 or later. [Download v1.2.0](https://github.com/AnthemZhou/Nebula-ScreenShot/releases/download/v1.2.0/Nebula-ScreenShot-1.2.0-universal.zip), unzip, move **Nebula ScreenShot.app** to Applications, and open it. The Universal app supports Apple Silicon and Intel. This release is ad-hoc signed and not notarized; if macOS blocks it, follow [Apple’s opening instructions](https://support.apple.com/102445) after verifying its source.
 
-**Launch at Login** is enabled by default. Login starts the menu-bar app and restores the shortcut without opening its main window or requesting screen recording. Turn it off in **Settings → Launch at Login**; restarts and upgrades respect this choice, as well as changes in macOS System Settings.
+**Launch at Login** is enabled by default. Login starts the menu-bar app and restores the shortcut without opening its main window or requesting screen recording. Turn it off in **Settings → Launch at Login**. Nebula remembers this choice across restarts and upgrades.
+
+**Updates** are manual. If you use v1.1.10 or earlier, install v1.2.0 from the ZIP first. Starting with v1.2.0, select an area and choose **Sliders → Check for Updates…** in the capture toolbar to check GitHub for the latest stable version. Press **Esc** or choose **Back to Capture** to keep editing. **Update and Restart** verifies and installs the new version in place and closes the current capture. Save any edits first. If the app folder is read-only, quit and install the [latest release](https://github.com/AnthemZhou/Nebula-ScreenShot/releases/latest) in `~/Applications`.
 
 Press **Control–Shift–Command–5** and allow screen recording when macOS asks. Follow any quit/reopen prompt; Nebula restores its menu-bar app and shortcut automatically. Press the shortcut again and drag a region. In the default pin mode, click to number points, left-drag a rounded rectangle, and right-drag an arrow. The slider menu contains shapes and stroke widths; pen, eraser, undo/redo and PNG save are on the toolbar. The palette is blue, purple, white, orange, yellow and green, with blue selected by default. Resize the crop from any edge or corner; the toolbar stays visible, and only the corners show a soft colored glow.
 

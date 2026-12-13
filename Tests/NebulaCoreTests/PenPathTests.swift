@@ -3,6 +3,19 @@ import Foundation
 import Testing
 @testable import NebulaCore
 
+@Test func closestHandlePreservesTieOrderAndInclusiveRadius() {
+    var pen = Annotation(tool: .pen, points: [])
+    pen.setBezier(BezierPath(nodes: [
+        BezierNode(anchor: .zero, incoming: .zero, outgoing: CGPoint(x: 10, y: 0)),
+        BezierNode(anchor: CGPoint(x: 60, y: 0), incoming: CGPoint(x: 32, y: 4))
+    ]))
+    #expect(AnnotationGeometry.hitHandle(at: .zero, item: pen, tolerance: 0) == .anchor(0))
+    #expect(AnnotationGeometry.hitHandle(at: CGPoint(x: 5, y: 0), item: pen) == .anchor(0))
+    #expect(AnnotationGeometry.hitHandle(at: CGPoint(x: 9, y: 0), item: pen) == .outgoing(0))
+    #expect(AnnotationGeometry.hitHandle(at: CGPoint(x: 32, y: 15), item: pen) == .incoming(1))
+    #expect(AnnotationGeometry.hitHandle(at: CGPoint(x: 32, y: 15.1), item: pen) == nil)
+}
+
 @Test func bezierUsesCubicHandlesAndSubpixelSamples() {
     let path = BezierPath(nodes: [
         BezierNode(anchor: .zero, outgoing: CGPoint(x: 0, y: 100)),

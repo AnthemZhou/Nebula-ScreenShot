@@ -68,8 +68,7 @@ extension Ink {
         defer { NSGraphicsContext.restoreGraphicsState() }
         let masked = !annotation.erasures.isEmpty
         if masked {
-            let xs = annotation.points.map(\.x), ys = annotation.points.map(\.y)
-            let rect = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+            let rect = Geometry.pointBounds(annotation.points)
                 .insetBy(dx: -annotation.lineWidth, dy: -annotation.lineWidth)
             NSBezierPath(rect: rect).addClip()
             // Clear only this pen's isolated layer, revealing the image/annotations below it.

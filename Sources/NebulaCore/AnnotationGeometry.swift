@@ -11,26 +11,47 @@ public enum AnnotationGeometry {
     public static func cornerRadius(in rect: CGRect) -> CGFloat { min(10, min(rect.width, rect.height) / 4) }
 
     public static func handles(for item: Annotation) -> [(handle: AnnotationHandle, point: CGPoint)] {
+        var result: [(AnnotationHandle, CGPoint)] = []
+        forEachHandle(of: item) { result.append(($0, $1)) }
+        return result
+    }
+
+    private static func forEachHandle(of item: Annotation, _ visit: (AnnotationHandle, CGPoint) -> Void) {
         if let path = item.bezier {
-            return path.nodes.enumerated().flatMap { index, node in
-                var handles: [(AnnotationHandle, CGPoint)] = [(.anchor(index), node.anchor)]
-                if let p = node.incoming { handles.append((.incoming(index), p)) }
-                if let p = node.outgoing { handles.append((.outgoing(index), p)) }
-                return handles
+            for (index, node) in path.nodes.enumerated() {
+                visit(.anchor(index), node.anchor)
+                if let p = node.incoming { visit(.incoming(index), p) }
+                if let p = node.outgoing { visit(.outgoing(index), p) }
             }
+            return
         }
-        guard let first = item.points.first, let last = item.points.last else { return [] }
+        guard let first = item.points.first, let last = item.points.last else { return }
         switch item.tool {
-        case .line, .arrow: return [(.point(0), first), (.point(item.points.count - 1), last)]
+        case .line, .arrow:
+            visit(.point(0), first)
+            visit(.point(item.points.count - 1), last)
         case .rectangle, .ellipse:
-            return SelectionGeometry.handles(in: Geometry.rect(from: first, to: last)).map { (.box($0.handle), $0.point) }
-        default: return []
+            for (handle, point) in SelectionGeometry.handles(in: Geometry.rect(from: first, to: last)) {
+                visit(.box(handle), point)
+            }
+        default: break
         }
     }
 
     public static func hitHandle(at point: CGPoint, item: Annotation, tolerance: CGFloat = 11) -> AnnotationHandle? {
-        handles(for: item).filter { hypot($0.point.x - point.x, $0.point.y - point.y) <= tolerance }
-            .min { hypot($0.point.x - point.x, $0.point.y - point.y) < hypot($1.point.x - point.x, $1.point.y - point.y) }?.handle
+        guard tolerance >= 0 else { return nil }
+        var result: AnnotationHandle?
+        var best = tolerance * tolerance
+        forEachHandle(of: item) { handle, p in
+            let dx = p.x - point.x, dy = p.y - point.y
+            let squared = dx * dx + dy * dy
+            // Preserve first-in-order precedence on ties, including collapsed tangents.
+            if squared < best || (result == nil && squared == best) {
+                best = squared
+                result = handle
+            }
+        }
+        return result
     }
 
     /// Retain existing controls while crossing a shape's interior or moving
@@ -162,11 +183,11 @@ public enum AnnotationGeometry {
                 to: CGPoint(x: anchor.x + delta.width, y: anchor.y + delta.height), within: bounds, minimumSize: 2)
             item.points = [resized.origin, CGPoint(x: resized.maxX, y: resized.maxY)]
         case nil:
-            let xs = item.points.map(\.x), ys = item.points.map(\.y)
-            let dx = min(max(delta.width, bounds.minX - xs.min()!), bounds.maxX - xs.max()!)
-            let dy = min(max(delta.height, bounds.minY - ys.min()!), bounds.maxY - ys.max()!)
-            item.points = item.points.map { CGPoint(x: $0.x + dx, y: $0.y + dy) }
+            let extent = Geometry.pointBounds(item.points)
+            let dx = min(max(delta.width, bounds.minX - extent.minX), bounds.maxX - extent.maxX)
+            let dy = min(max(delta.height, bounds.minY - extent.minY), bounds.maxY - extent.maxY)
             if let path = item.bezier { item.setBezier(path.translated(by: CGSize(width: dx, height: dy))) }
+            else { item.points = item.points.map { CGPoint(x: $0.x + dx, y: $0.y + dy) } }
             item.erasures = item.erasures.map { $0.translated(by: CGSize(width: dx, height: dy)) }
         }
         return item

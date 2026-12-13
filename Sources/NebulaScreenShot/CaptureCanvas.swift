@@ -194,6 +194,7 @@ import QuartzCore
     var onCopy: ((NSBitmapImageRep) -> Void)?
     var onCopyText: ((String) -> Void)?
     var onSave: ((NSBitmapImageRep) -> Void)?
+    var onCheckForUpdates: (() -> Void)?
     var onBeginSelection: (() -> Void)?
     var onReselect: (() -> Void)?
 
@@ -215,6 +216,7 @@ import QuartzCore
         self.pixelScale = pixelScale
         super.init(frame: frame)
         self.textSelection.onChange = { [weak self] in self?.refresh() }
+        self.textSelection.onRangeChange = { [weak self] in self?.markings.needsDisplay = true }
         self.textSelection.onSelectionBegan = { [weak self] in
             guard let self, self.hasToolbar else { return }
             self.toolbar.resumeTextSelectionHint()
@@ -269,6 +271,7 @@ import QuartzCore
         toolbar.onUndo = { [weak self] in self?.undoMark() }
         toolbar.onRedo = { [weak self] in self?.redoMark() }
         toolbar.onSave = { [weak self] in self?.export(save: true) }
+        toolbar.onCheckForUpdates = { [weak self] in self?.onCheckForUpdates?() }
         return toolbar
     }
 
@@ -681,6 +684,7 @@ import QuartzCore
     }
 
     private func drawBezierControls(_ path: BezierPath, color: NSColor) {
+        let hover = hoveredBezierHandle
         for (index, node) in path.nodes.enumerated() {
             for handle in [node.incoming, node.outgoing].compactMap({ $0 }) {
                 let line = NSBezierPath(); line.move(to: node.anchor); line.line(to: handle)
@@ -690,7 +694,7 @@ import QuartzCore
             if let p = node.incoming { points.append((p, 5, .incoming(index))) }
             if let p = node.outgoing { points.append((p, 5, .outgoing(index))) }
             for (point, normalSize, handle) in points {
-                let hovered = hoveredBezierHandle == handle && pointer.map { hypot($0.x - point.x, $0.y - point.y) <= 11 } == true
+                let hovered = hover == handle && pointer.map { hypot($0.x - point.x, $0.y - point.y) <= 11 } == true
                 let size: CGFloat = hovered ? 9 : normalSize
                 let circle = NSBezierPath(ovalIn: CGRect(x: point.x - size / 2, y: point.y - size / 2, width: size, height: size))
                 (hovered ? NSColor.white : color).setFill(); circle.fill()
@@ -723,7 +727,8 @@ import QuartzCore
         }
         for item in history.annotations {
             if item.tool == .pen {
-                if sweep.intersects(item) { erasedPenIDs.insert(item.id) }
+                // A marked stroke already receives the whole evolving gesture.
+                if !erasedPenIDs.contains(item.id), sweep.intersects(item) { erasedPenIDs.insert(item.id) }
             } else if AnnotationGeometry.hit(item, at: point, selection: selection, tolerance: 7) {
                 erasedIDs.insert(item.id)
             }
@@ -774,6 +779,7 @@ import QuartzCore
             } else if textSelection.isEnabled, selection.contains(point) {
                 textSelection.begin(at: point, wholeLine: event.clickCount >= 2)
                 interaction = .text
+                return
             } else if let pin = pinToDelete(at: point) {
                 history.remove(ids: [pin.id])
                 hoverID = nil; selectedID = nil
@@ -906,7 +912,9 @@ import QuartzCore
         case .rightOutside(let start, let wasDragged):
             self.interaction = .rightOutside(start: start,
                                             dragged: wasDragged || hypot(point.x - start.x, point.y - start.y) >= Self.dragThreshold)
-        case .text: textSelection.drag(to: point)
+        case .text:
+            textSelection.drag(to: point)
+            return
         case .transformPath(let original, let session, let part, let start):
             if point == start { pathTransform = session; draft = nil; refresh(); return }
             guard draft != nil || hypot(point.x - start.x, point.y - start.y) >= 2 else { return }
@@ -1002,7 +1010,10 @@ import QuartzCore
         case .resize(let original, _, _, let dragged):
             if !dragged { selection = original }
         case .move: break
-        case .text: textSelection.end()
+        case .text:
+            textSelection.end()
+            updatePointerCursor(at: point(for: event))
+            return
         case .bezierHandle, .bezierEdit: break
         case .transformPath:
             if let draft { history.replace(draft) }
@@ -1197,7 +1208,7 @@ import QuartzCore
         let scale = max(1, window?.backingScaleFactor ?? pixelScale)
         let size = AnnotationToolbar.preferredSize(for: bounds.width - 24, backingScale: scale)
         let width = size.width, height = size.height
-        let x = min(max(selection.midX - width / 2, 12), bounds.width - width - 12)
+        var x = min(max(selection.midX - width / 2, 12), bounds.width - width - 12)
         // Match the snapped outline's outer half-point stroke to the visible
         // glass edge, rather than comparing the two views' nominal bounds.
         let top = (selection.minY * scale).rounded() / scale
@@ -1206,7 +1217,15 @@ import QuartzCore
         let y: CGFloat
         if bottom + height + spacing + 4 <= bounds.height { y = bottom + spacing }
         else if top - height - spacing - 4 >= 0 { y = top - height - spacing }
-        else { y = min(max(selection.maxY - height - 12, 12), bounds.height - height - 12) }
+        else {
+            // Keep tall documents readable. Use the shade beside the crop
+            // before falling back to overlaying the image on a full screen.
+            let right = (selection.maxX * scale).rounded() / scale + spacing
+            let left = (selection.minX * scale).rounded() / scale - spacing - width
+            if right + width + 12 <= bounds.width { x = right }
+            else if left >= 12 { x = left }
+            y = min(max(bottom - height - 12, 12), bounds.height - height - 12)
+        }
         let frame = CGRect(x: x, y: y, width: width, height: height)
         guard toolbar.frame != frame else { return }
         CATransaction.begin()

@@ -37,6 +37,7 @@
 | 调整截图范围 | 悬停边缘高亮，拖动边缘或四角；**空格 + 拖动**平移选区 |
 | 撤销 / 重做 | **⌘Z / ⇧⌘Z** |
 | 保存 PNG / 取消截图 | **⌘S / Esc**；选区外右键也可退出 |
+| 检查更新 | 拖选区域后点 **滑杆 → 检查更新…**，有新版时可选 **更新并重新启动**。请先保存需要保留的截图。 |
 
 **画笔与钢笔：**长按画笔按钮，拖到模式后松开即可切换；点模式旁的「默认」保存偏好。贝塞尔模式中单击落点，拖动拉出手柄，点击起点闭合；右键结束路径，之后可编辑节点或点击首尾端点续画。双击节点可整体移动、缩放、旋转路径；按回车先结束变换，再按回车复制。
 
@@ -75,6 +76,7 @@ Press **Control + Shift + Command + 5**, drag a region, and annotate. **Return /
 | Resize / move the crop | Hover to highlight an edge, then drag an edge or corner / **Space + drag** |
 | Undo / redo | **⌘Z / ⇧⌘Z** |
 | Save PNG / cancel | **⌘S / Esc**; right-click outside the crop also exits |
+| Check for updates | Select an area and choose **Sliders → Check for Updates…**. Save any edits before choosing **Update and Restart**. |
 
 **Pen modes:** Hold the pen button, drag to a mode, and release. Select **Default** beside a mode to remember it. In Bézier mode, click to place anchors, drag to create handles, and click the first anchor to close. Right-click inside the crop to finish; existing nodes remain editable, and either endpoint of an open path can resume drawing. Double-click a node to move, scale, or rotate the whole path; Return ends transform mode, and another Return copies the image.
 

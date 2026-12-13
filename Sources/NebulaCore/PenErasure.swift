@@ -20,18 +20,19 @@ public struct PenErasure: Equatable, Sendable {
     }
 
     public func intersects(_ item: Annotation) -> Bool {
-        guard item.tool == .pen, let first = item.points.first else { return false }
-        if let clip {
-            let xs = item.points.map(\.x), ys = item.points.map(\.y)
-            let bounds = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
-                .insetBy(dx: -item.lineWidth / 2, dy: -item.lineWidth / 2)
-            guard bounds.intersects(clip) else { return false }
-        }
+        guard item.tool == .pen, let first = item.points.first, !points.isEmpty else { return false }
+        let extent = Geometry.pointBounds(item.points)
+        if let clip, !extent.insetBy(dx: -item.lineWidth / 2, dy: -item.lineWidth / 2).intersects(clip) { return false }
         let expanded = PenErasure(points: points, radius: radius + item.lineWidth / 2)
+        // Most strokes are nowhere near this short sweep. Include exact
+        // tangencies and zero-length centerlines in the precise check.
+        let sweep = Geometry.pointBounds(points).insetBy(dx: -expanded.radius, dy: -expanded.radius)
+        guard sweep.maxX >= extent.minX, sweep.minX <= extent.maxX,
+              sweep.maxY >= extent.minY, sweep.minY <= extent.maxY else { return false }
         if expanded.contains(first) { return true }
         for (a, b) in zip(item.points, item.points.dropFirst()) {
             // A capsule can meet a segment at an endpoint or at an interior crossing.
-            if expanded.contains(a) || expanded.contains(b) { return true }
+            if expanded.contains(b) { return true }
             for p in points where AnnotationGeometry.distance(p, to: a, b) <= expanded.radius { return true }
             for (c, d) in zip(points, points.dropFirst()) where Self.crosses(a, b, c, d) { return true }
         }

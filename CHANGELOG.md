@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 — 2026-12-13
+
+- Check for stable GitHub releases from the capture toolbar’s sliders menu. Return to the current selection or choose Update and Restart. Nebula verifies the download, bundle identity, version and signature before replacing the app, and attempts to restore the previous copy if launch fails.
+- Refine the dark glass toolbar and hint with directional highlights and a moving reflection. Give tall selections more room by placing the controls beside the crop when space permits.
+- Bring both Default controls closer to the pen mode names. Keep their alignment in Chinese and English and preserve press-and-drag selection.
+- Reduce repeated work during text selection, partial erasing and Bézier editing. Ignore delayed actions from previous captures and keep the update panel isolated from the editor.
+
 ## 1.1.10 — 2026-12-03
 
 - Highlight the full active selection edge in the selected annotation color. Keep the glow visible while resizing and fade naturally along the rounded ends without tinting adjacent straight edges or exported images.
